@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.rememberScrollState
@@ -38,12 +39,13 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.mh.starrailcheckin.R
+import com.mh.starrailcheckin.ui.glass.GlassTopBarHost
+import com.mh.starrailcheckin.ui.adaptive.AdaptiveLayout
 import com.mh.starrailcheckin.network.ChallengeAvatar
 import com.mh.starrailcheckin.network.ChallengeModeInfo
 import com.mh.starrailcheckin.network.ChallengeNode
@@ -54,21 +56,21 @@ import com.mh.starrailcheckin.ui.profile.EnkaImageLoader
 import com.mh.starrailcheckin.ui.profile.EnkaNameMap
 import com.mh.starrailcheckin.ui.components.AppCard
 import com.mh.starrailcheckin.ui.components.NavEventOwnerHost
-import com.mh.starrailcheckin.ui.theme.DarkBackgroundGradient
-import com.mh.starrailcheckin.ui.theme.LightBackgroundGradient
+import com.mh.starrailcheckin.ui.theme.appBackgroundGradient
 import com.mh.starrailcheckin.ui.theme.LocalAppDarkTheme
 import com.mh.starrailcheckin.ui.theme.StarRailCheckinTheme
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import top.yukonga.miuix.kmp.basic.Icon
-import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.InfiniteProgressIndicator
 import top.yukonga.miuix.kmp.basic.Scaffold
+import top.yukonga.miuix.kmp.basic.TabRow
+import top.yukonga.miuix.kmp.basic.HorizontalDivider
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextButton
-import top.yukonga.miuix.kmp.basic.TopAppBar
 import top.yukonga.miuix.kmp.theme.MiuixTheme
+import com.mh.starrailcheckin.ui.glass.GlassLiquidButton
+import com.mh.starrailcheckin.ui.glass.glassSurfaceColor
 
 /** 逐光捡金：异相仲裁 / 忘却之庭 / 虚构叙事 / 末日幻影战绩。 */
 class ChallengeRecordsActivity : AppCompatActivity() {
@@ -107,7 +109,7 @@ private fun loadMode(context: android.content.Context, mode: ChallengeMode, forc
     }
 
 @Composable
-private fun ChallengeRecordsScreen(onBack: () -> Unit) {
+internal fun ChallengeRecordsScreen(onBack: () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val modes = remember { ChallengeMode.entries.toList() }
@@ -152,43 +154,37 @@ private fun ChallengeRecordsScreen(onBack: () -> Unit) {
         }
     }
 
-    val gradient = remember(dark) {
-        Brush.verticalGradient(
-            if (dark) DarkBackgroundGradient else LightBackgroundGradient
-        )
-    }
+    val bgColors = appBackgroundGradient(dark)
+    val gradient = remember(bgColors) { Brush.verticalGradient(bgColors) }
 
+    GlassTopBarHost(
+        title = "逐光捡金-战绩查询",
+        onBack = onBack,
+    ) { _ ->
+    // 顶栏容器已在外层提供纵向滚动（无限高约束），这里不能再给 Column 加 weight：
+    // 无限高下 weight 分不到高度，整块会被压成 0dp，页面就只剩空白。
     Column(
         modifier = Modifier
-            .fillMaxSize()
+            .fillMaxWidth()
             .background(gradient)
             .navigationBarsPadding()
     ) {
-        TopAppBar(
-            title = "逐光捡金-战绩查询",
-            navigationIcon = {
-                IconButton(onClick = onBack) {
-                    Icon(
-                        painter = painterResource(R.drawable.ic_back),
-                        contentDescription = "返回",
-                        tint = MiuixTheme.colorScheme.onBackground
-                    )
-                }
-            }
-        )
 
+        Box(Modifier.fillMaxWidth()) {
         Column(
             modifier = Modifier
-                .weight(1f)
-                .verticalScroll(rememberScrollState())
+                .widthIn(max = AdaptiveLayout.NARROW_MAX_WIDTH_DP.dp)
+                .align(Alignment.Center)
+                .fillMaxWidth()
                 .padding(horizontal = 16.dp)
         ) {
         Spacer(modifier = Modifier.height(8.dp))
 
-        ModeSegmented(
-            labels = modes.map { it.tab },
-            selected = selected,
-            onSelect = { selected = it }
+        TabRow(
+            tabs = modes.map { it.tab },
+            selectedTabIndex = selected,
+            onTabSelected = { selected = it },
+            modifier = Modifier.fillMaxWidth()
         )
 
         Spacer(modifier = Modifier.height(16.dp))
@@ -220,7 +216,12 @@ private fun ChallengeRecordsScreen(onBack: () -> Unit) {
                         color = MiuixTheme.colorScheme.error
                     )
                     Spacer(modifier = Modifier.height(8.dp))
-                    TextButton(text = "重新查询", onClick = { load(force = true) })
+                    GlassLiquidButton(
+                        onClick = { load(force = true) },
+                        surfaceColor = glassSurfaceColor()
+                    ) {
+                        Text("重新查询", color = MiuixTheme.colorScheme.onSurface)
+                    }
                 }
             }
 
@@ -235,51 +236,8 @@ private fun ChallengeRecordsScreen(onBack: () -> Unit) {
 
         Spacer(modifier = Modifier.height(24.dp))
         }
-    }
-}
-
-/** Miuix 风格胶囊分段选择器。 */
-@Composable
-private fun ModeSegmented(
-    labels: List<String>,
-    selected: Int,
-    onSelect: (Int) -> Unit
-) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(26.dp))
-            .background(MiuixTheme.colorScheme.surfaceContainer)
-            .padding(4.dp)
-    ) {
-        labels.forEachIndexed { index, label ->
-            val active = index == selected
-            Box(
-                modifier = Modifier
-                    .weight(1f)
-                    .clip(RoundedCornerShape(22.dp))
-                    .background(
-                        if (active) MiuixTheme.colorScheme.primary
-                        else Color.Transparent
-                    )
-                    .clickable { onSelect(index) }
-                    .padding(vertical = 10.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                Text(
-                    text = label,
-                    style = MiuixTheme.textStyles.body2,
-                    fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
-                    color = if (active) {
-                        MiuixTheme.colorScheme.onPrimary
-                    } else {
-                        MiuixTheme.colorScheme.onSurfaceSecondary
-                    },
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
         }
+    }
     }
 }
 
@@ -358,20 +316,7 @@ private fun ChallengeCard(
             } else {
                 info.records.forEachIndexed { index, record ->
                     if (index > 0) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(0.5.dp)
-                                .background(MiuixTheme.colorScheme.dividerLine)
-                        )
-                    }
-                    if (index > 0) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(0.5.dp)
-                                .background(MiuixTheme.colorScheme.dividerLine)
-                        )
+                        HorizontalDivider(thickness = 0.5.dp, color = MiuixTheme.colorScheme.dividerLine)
                     }
                     Row(
                         modifier = Modifier

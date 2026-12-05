@@ -1,23 +1,20 @@
 package com.mh.starrailcheckin.ui.about
 
+import com.mh.starrailcheckin.ui.components.snack
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -25,22 +22,17 @@ import androidx.appcompat.app.AppCompatActivity
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.mh.starrailcheckin.R
+import com.mh.starrailcheckin.ui.glass.GlassTopBarHost
+import com.mh.starrailcheckin.ui.adaptive.AdaptiveLayout
 import com.mh.starrailcheckin.ui.components.AppCard
 import com.mh.starrailcheckin.ui.components.NavEventOwnerHost
-import com.mh.starrailcheckin.ui.theme.DarkBackgroundGradient
-import com.mh.starrailcheckin.ui.theme.LightBackgroundGradient
+import com.mh.starrailcheckin.ui.theme.appBackgroundGradient
 import com.mh.starrailcheckin.ui.theme.LocalAppDarkTheme
 import com.mh.starrailcheckin.ui.theme.StarRailCheckinTheme
-import top.yukonga.miuix.kmp.basic.Icon
-import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.Scaffold
 import top.yukonga.miuix.kmp.basic.Text
-import top.yukonga.miuix.kmp.basic.TopAppBar
+import top.yukonga.miuix.kmp.preference.ArrowPreference
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 private data class OssItem(
@@ -60,6 +52,8 @@ private val ossItems = listOf(
         "https://github.com/Kyant0/AndroidLiquidGlass"),
     OssItem("Miuix KMP", "compose-miuix-ui / yukonga", "Apache-2.0",
         "https://github.com/compose-miuix-ui/miuix"),
+    OssItem("Liquid Glass for Android", "Mortd3kay", "Apache-2.0",
+        "https://github.com/Mortd3kay/liquid-glass-compose"),
     OssItem("OkHttp", "Square", "Apache-2.0",
         "https://github.com/square/okhttp"),
     OssItem("Kotlinx Coroutines", "JetBrains", "Apache-2.0",
@@ -94,7 +88,7 @@ class OpenSourceActivity : AppCompatActivity() {
 }
 
 @Composable
-private fun OpenSourceScreen(onBack: () -> Unit) {
+internal fun OpenSourceScreen(onBack: () -> Unit) {
     val context = LocalContext.current
     val dark = LocalAppDarkTheme.current
 
@@ -102,32 +96,28 @@ private fun OpenSourceScreen(onBack: () -> Unit) {
         runCatching {
             context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
         }.onFailure {
-            android.widget.Toast.makeText(context, "无法打开链接", android.widget.Toast.LENGTH_SHORT).show()
+            snack(context, "无法打开链接")
         }
     }
 
+    GlassTopBarHost(
+        title = "引用",
+        onBack = onBack,
+    ) { _ ->
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(Brush.verticalGradient(if (dark) DarkBackgroundGradient else LightBackgroundGradient))
+            .background(Brush.verticalGradient(appBackgroundGradient(dark)))
             .navigationBarsPadding()
-            .verticalScroll(rememberScrollState())
     ) {
-        TopAppBar(
-            title = "引用",
-            color = Color.Transparent,
-            navigationIcon = {
-                IconButton(onClick = onBack) {
-                    Icon(
-                        painter = painterResource(R.drawable.ic_back),
-                        contentDescription = "返回",
-                        tint = MiuixTheme.colorScheme.onBackground
-                    )
-                }
-            }
-        )
 
-        Column(modifier = Modifier.padding(horizontal = 16.dp)) {
+        Box(Modifier.fillMaxWidth()) {
+        Column(
+            modifier = Modifier
+                .widthIn(max = AdaptiveLayout.NARROW_MAX_WIDTH_DP.dp)
+                .align(Alignment.Center)
+                .padding(horizontal = 16.dp)
+        ) {
         Spacer(modifier = Modifier.height(16.dp))
 
         AppCard(modifier = Modifier.fillMaxWidth()) {
@@ -151,48 +141,17 @@ private fun OpenSourceScreen(onBack: () -> Unit) {
         Spacer(modifier = Modifier.height(8.dp))
 
         AppCard(modifier = Modifier.fillMaxWidth()) {
-            ossItems.forEachIndexed { index, item ->
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable { openUrl(item.url) }
-                        .padding(horizontal = 16.dp, vertical = 14.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            item.name,
-                            style = MiuixTheme.textStyles.title3,
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Spacer(modifier = Modifier.height(2.dp))
-                        Text(
-                            "${item.author} | ${item.license}",
-                            style = MiuixTheme.textStyles.footnote1,
-                            color = MiuixTheme.colorScheme.onSurfaceSecondary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                    Text(
-                        text = "›",
-                        style = MiuixTheme.textStyles.title3,
-                        color = MiuixTheme.colorScheme.onSurfaceSecondary
-                    )
-                }
-                if (index != ossItems.lastIndex) {
-                    androidx.compose.foundation.layout.Box(
-                        modifier = Modifier
-                            .padding(start = 16.dp)
-                            .height(1.dp)
-                            .background(MiuixTheme.colorScheme.onSurface.copy(alpha = 0.08f))
-                    )
-                }
+            ossItems.forEach { item ->
+                // 官方 ArrowPreference：标题/摘要层级、官方箭头、按压反馈统一；卡内不再画手绘分隔线
+                ArrowPreference(
+                    title = item.name,
+                    summary = "${item.author} | ${item.license}",
+                    onClick = { openUrl(item.url) }
+                )
             }
         }
         }
+        }
+    }
     }
 }

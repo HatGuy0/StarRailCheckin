@@ -1,8 +1,13 @@
 package com.mh.starrailcheckin.ui.components
 
+import com.mh.starrailcheckin.ui.components.snack
+import androidx.compose.ui.draw.clip
+import com.mh.starrailcheckin.ui.glass.GlassDialogPillButton
+import com.mh.starrailcheckin.ui.glass.GlassDialogActionColumn
+import com.mh.starrailcheckin.ui.glass.GlassDialogBody
+import com.mh.starrailcheckin.ui.glass.GlassDialog
 import android.content.Intent
 import android.net.Uri
-import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
@@ -11,9 +16,6 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -28,12 +30,13 @@ import com.mh.starrailcheckin.network.AppUpdateDownloader
 import com.mh.starrailcheckin.network.RemoteRelease
 import com.mh.starrailcheckin.network.UpdateDownloadResult
 import com.mh.starrailcheckin.util.AppInstaller
+import com.mh.starrailcheckin.util.NotifyHelper
 import com.mh.starrailcheckin.util.PermissionHelper
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import top.yukonga.miuix.kmp.basic.LinearProgressIndicator
 import top.yukonga.miuix.kmp.basic.Text
-import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.overlay.OverlayDialog
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import java.io.File
@@ -66,7 +69,7 @@ fun UpdateReleaseDialog(
     release: RemoteRelease,
     onDismiss: () -> Unit
 ) {
-    OverlayDialog(
+    GlassDialog(
         show = true,
         title = title,
         onDismissRequest = onDismiss,
@@ -105,7 +108,7 @@ fun UpdateReleaseContent(
         runCatching {
             context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
         }.onFailure {
-            Toast.makeText(context, "无法打开链接", Toast.LENGTH_SHORT).show()
+            snack(context, "无法打开链接")
         }
     }
 
@@ -118,12 +121,16 @@ fun UpdateReleaseContent(
         scope.launch {
             dlState = UpdateDlState.Downloading(0)
             val result = withContext(Dispatchers.IO) {
-                AppUpdateDownloader.download(context, url, release.apkSize) { percent, _, _ ->
+                AppUpdateDownloader.download(context, url, release.apkSize) { percent, downloaded, total ->
                     scope.launch { dlState = UpdateDlState.Downloading(percent) }
+                    // 进度通知与弹窗状态同源回调，百分比变化才推送，不重复堆叠
+                    NotifyHelper.showDownloadProgress(context, percent, downloaded, total)
                 }
             }
             when (result) {
                 is UpdateDownloadResult.Success -> {
+                    NotifyHelper.cancelDownloadNotification(context)
+                    NotifyHelper.showDownloadFinished(context, result.file)
                     pendingApk = result.file
                     if (PermissionHelper.canInstallPackages(context)) {
                         AppInstaller.installApk(context, result.file)
@@ -134,12 +141,19 @@ fun UpdateReleaseContent(
                                 PermissionHelper.installSourcesSettingsIntent(context)
                             )
                         }.onFailure {
-                            Toast.makeText(context, "无法打开安装权限设置", Toast.LENGTH_SHORT).show()
+                            snack(context, "无法打开安装权限设置")
                         }
                     }
                 }
-                is UpdateDownloadResult.Failed ->
+                is UpdateDownloadResult.Failed -> {
+                    NotifyHelper.cancelDownloadNotification(context)
+                    NotifyHelper.showDownloadFailed(context, result.message)
                     dlState = UpdateDlState.Failed(result.message)
+                }
+                UpdateDownloadResult.Cancelled -> {
+                    NotifyHelper.cancelDownloadNotification(context)
+                    dlState = UpdateDlState.Idle
+                }
             }
         }
     }
@@ -153,10 +167,10 @@ fun UpdateReleaseContent(
             )
             ReleaseNotesBlock(
                 notes = release.releaseNotes,
-                modifier = Modifier.padding(top = 8.dp)
+                modifier = Modifier.padding(top = 12.dp)
             )
             if (release.apkSize > 0) {
-                Spacer(Modifier.height(8.dp))
+                Spacer(Modifier.height(12.dp))
                 Text(
                     text = "安装包大小：${formatApkSize(release.apkSize)}",
                     style = MiuixTheme.textStyles.footnote1,
@@ -164,59 +178,86 @@ fun UpdateReleaseContent(
                 )
             }
             Spacer(Modifier.height(12.dp))
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.End
-            ) {
-                TextButton(text = "关闭", onClick = onDismiss)
-                Spacer(Modifier.width(8.dp))
-                TextButton(text = "浏览器下载", onClick = { openRelease() })
-                Spacer(Modifier.width(8.dp))
-                TextButton(text = "下载安装", onClick = { startDownload() })
+            GlassDialogActionColumn {
+                GlassDialogPillButton(
+                    text = "下载安装",
+                    primary = true,
+                    onClick = { startDownload() }
+                )
+                GlassDialogPillButton(text = "浏览器下载", onClick = { openRelease() })
+                GlassDialogPillButton(text = "关闭", onClick = onDismiss)
             }
         }
 
         is UpdateDlState.Downloading -> {
-            Text(
-                text = if (state.percent >= 0) "正在下载… ${state.percent}%" else "正在下载…",
-                style = MiuixTheme.textStyles.body2
+            GlassDialogBody(
+                text = if (state.percent >= 0) "正在下载… ${state.percent}%" else "正在下载…"
             )
             Spacer(Modifier.height(12.dp))
             LinearProgressIndicator(
                 progress = { if (state.percent >= 0) state.percent / 100f else 0f },
-                modifier = Modifier.fillMaxWidth()
-            )
-        }
-
-        is UpdateDlState.Failed -> {
-            Text(
-                text = "下载失败：${state.message}",
-                style = MiuixTheme.textStyles.body2
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(4.dp)
+                    .clip(androidx.compose.foundation.shape.RoundedCornerShape(2.dp)),
+                height = 4.dp
             )
             Spacer(Modifier.height(12.dp))
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.End
+                horizontalArrangement = Arrangement.spacedBy(16.dp)
             ) {
-                TextButton(text = "关闭", onClick = onDismiss)
-                Spacer(Modifier.width(8.dp))
-                TextButton(text = "重试", onClick = { startDownload() })
+                GlassDialogPillButton(
+                    text = "取消",
+                    onClick = { AppUpdateDownloader.cancel() }
+                )
+            }
+        }
+
+        is UpdateDlState.Failed -> {
+            GlassDialogBody(text = "下载失败：${state.message}")
+            Spacer(Modifier.height(12.dp))
+            Row(
+                modifier = Modifier.padding(0.dp, 0.dp, 0.dp, 8.dp).fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(16.dp)
+            ) {
+                GlassDialogPillButton(
+                    text = "关闭",
+                    onClick = onDismiss,
+                    expand = false,
+                    modifier = Modifier.weight(1f)
+                )
+                GlassDialogPillButton(
+                    text = "重试",
+                    primary = true,
+                    onClick = { startDownload() },
+                    expand = false,
+                    modifier = Modifier.weight(1f)
+                )
             }
         }
 
         is UpdateDlState.NeedsPermission -> {
-            Text(
-                text = "安装包已下载完成。\n\n请在系统设置中允许「星铁打卡小助手」安装未知应用，返回后将自动开始安装。",
-                style = MiuixTheme.textStyles.body2
+            GlassDialogBody(
+                text = "安装包已下载完成。\n\n请在系统设置中允许「星铁打卡小助手」安装未知应用，返回后将自动开始安装。"
             )
             Spacer(Modifier.height(12.dp))
             Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.End
+                modifier = Modifier.padding(0.dp, 0.dp, 0.dp, 8.dp).fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(16.dp)
             ) {
-                TextButton(text = "关闭", onClick = onDismiss)
-                Spacer(Modifier.width(8.dp))
-                TextButton(text = "去开启权限", onClick = {
+                GlassDialogPillButton(
+                    text = "关闭",
+                    onClick = onDismiss,
+                    expand = false,
+                    modifier = Modifier.weight(1f)
+                )
+                GlassDialogPillButton(
+                    text = "去开启权限",
+                    primary = true,
+                    expand = false,
+                    modifier = Modifier.weight(1f),
+                    onClick = {
                     runCatching {
                         installSettingsLauncher.launch(
                             PermissionHelper.installSourcesSettingsIntent(context)

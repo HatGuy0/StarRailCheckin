@@ -4,6 +4,7 @@ import android.content.Context
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
+import com.mh.starrailcheckin.push.PushDispatcher
 import kotlinx.coroutines.launch
 
 /**
@@ -41,6 +42,8 @@ object NetworkMonitor {
                         runCatching { CookieHealthMonitor.checkIfDue(appCtx) }
                             .onFailure { LogHelper.e("NetworkMonitor", "网络恢复补跑 Cookie 失败", it) }
                     }
+                    // 联网后顺带重发到期的推送重试队列
+                    PushDispatcher.retryPendingAsync(appCtx)
                 }
             }
         }

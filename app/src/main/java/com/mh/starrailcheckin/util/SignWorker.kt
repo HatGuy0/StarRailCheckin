@@ -29,9 +29,11 @@ class SignWorker(appContext: Context, params: WorkerParameters) : CoroutineWorke
             runCatching { SignHelper.autoSignIfDue(ctx) }.exceptionOrNull()
         }
         return if (failure != null) {
+            Prefs.setTaskError(ctx, Prefs.TASK_SIGN, failure.message ?: failure.javaClass.simpleName)
             LogHelper.e("SignWorker", "自动签到检查失败，安排退避重试", failure)
             Result.retry()
         } else {
+            Prefs.clearTaskError(ctx, Prefs.TASK_SIGN)
             LogHelper.i("SignWorker", "签到检查完成")
             Result.success()
         }
@@ -41,9 +43,9 @@ class SignWorker(appContext: Context, params: WorkerParameters) : CoroutineWorke
         private const val UNIQUE = "starrail_sign_worker"
 
         /**
-         * WM 兜底节拍（分钟）。签到业务每日一次且有小时门槛 + 退避，多数 15min 唤醒会被
+         * WM 兜底节拍（分钟）。签到业务每日一次且有小时门槛 + 退避，多数 60min 唤醒会被
          * 业务节流挡回，故 WM 层拉长到 60min 减少空唤醒；到点可靠性由 Alarm 周期兜底栈
-         * （15min）与 NetworkMonitor 联网补跑保证，WM 仅作进程被杀后的系统托管兜底。
+         * （60min）与 NetworkMonitor 联网补跑保证，WM 仅作进程被杀后的系统托管兜底。
          */
         private const val INTERVAL_MIN = 60L
 

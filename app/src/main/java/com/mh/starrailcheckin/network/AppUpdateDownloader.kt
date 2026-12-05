@@ -16,6 +16,8 @@ import com.mh.starrailcheckin.util.LogHelper
 sealed interface UpdateDownloadResult {
     data class Success(val file: File) : UpdateDownloadResult
     data class Failed(val message: String) : UpdateDownloadResult
+    /** 用户主动取消（通知或弹窗按钮），临时文件已清理。 */
+    data object Cancelled : UpdateDownloadResult
 }
 
 /** HTTP 非 2xx 响应。 */
@@ -23,6 +25,9 @@ private class HttpStatusException(val code: Int) : IOException("服务器返回 
 
 /** 下载字节数与 Release 声明大小不一致。 */
 private class SizeMismatchException : IOException("安装包大小校验不一致")
+
+/** 用户主动取消下载。 */
+private class DownloadCancelledException : IOException("下载已取消")
 
 /**
  * 把 Release 中的 APK 下载到应用外部私有目录 `downloads/`。
@@ -44,6 +49,15 @@ object AppUpdateDownloader {
         HttpClientProvider.builder(connectSec = 15, readSec = 60, writeSec = 15).build()
     }
 
+    /** 取消标志：由弹窗按钮或通知「取消」动作置位，读循环在 IO 线程轮询。 */
+    @Volatile
+    private var cancelled = false
+
+    /** 请求取消当前下载；读循环检测后中断并清理临时文件。 */
+    fun cancel() {
+        cancelled = true
+    }
+
     /**
      * @param expectedSize Release 声明的 APK 字节数，>0 时作为进度总大小基准并在完成后校验长度；0 表示不校验。
      * @param onProgress 进度回调（在 IO 线程）：百分比 0..100（未知为 -1）、已下载字节、总字节（未知为 -1）。
@@ -57,8 +71,15 @@ object AppUpdateDownloader {
         val dir = File(context.getExternalFilesDir(null), "downloads").apply { mkdirs() }
         val target = File(dir, FILE_NAME)
         val tmp = File(dir, TMP_NAME)
+        cancelled = false
         target.delete()
-        tmp.delete()
+        // 进程重启后残留的 .tmp：仅当有声明大小且半截（0 < 已下 < 声明）时保留续传；
+        // 大小未知或残留已达/超过声明值（可能损坏/完整）一律删除重来，避免把半截包当完整包。
+        val resumeable = expectedSize > 0 && tmp.exists() && tmp.length() in 1 until expectedSize
+        if (!resumeable) tmp.delete()
+        if (resumeable) {
+            LogHelper.i(TAG, "检测到残留临时文件 ${tmp.length()} 字节，断点续传")
+        }
 
         val candidates = buildList {
             add(url)
@@ -70,6 +91,7 @@ object AppUpdateDownloader {
         val startedAt = System.currentTimeMillis()
 
         for ((index, candidate) in candidates.withIndex()) {
+            if (cancelled) break
             val attempt = runCatching {
                 downloadFromSource(candidate, tmp, expectedSize) { percent, downloaded, total ->
                     // 进度单调不回退：跨源续传 / 重连时 UI 不掉百分比
@@ -88,9 +110,14 @@ object AppUpdateDownloader {
                 LogHelper.i(TAG, "下载完成 ${target.length()} 字节，耗时 ${(System.currentTimeMillis() - startedAt) / 1000}s")
                 return UpdateDownloadResult.Success(target)
             }
+            if (cancelled) break
             // 保留 tmp 供下一源断点续传，仅记录失败原因，不立即清空
             lastReason = classify(attempt.exceptionOrNull())
             LogHelper.w(TAG, "下载源 #$index 失败：$lastReason（已下载 ${tmp.length()} 字节，源 ${hostOf(candidate)}）")
+        }
+        if (cancelled) {
+            tmp.delete()
+            return UpdateDownloadResult.Cancelled
         }
         tmp.delete()
         return UpdateDownloadResult.Failed("所有下载源均失败：$lastReason")
@@ -126,6 +153,7 @@ object AppUpdateDownloader {
                     val buffer = ByteArray(BUFFER_SIZE)
                     var lastPercent = -1
                     while (true) {
+                        if (cancelled) throw DownloadCancelledException()
                         val read = input.read(buffer)
                         if (read == -1) break
                         output.write(buffer, 0, read)
@@ -150,6 +178,7 @@ object AppUpdateDownloader {
 
     /** 异常 → 用户可读文案：区分超时 / 解析失败 / SSL / 连接拒绝 / 服务器状态码。 */
     private fun classify(e: Throwable?): String = when (e) {
+        is DownloadCancelledException -> "下载已取消"
         is HttpStatusException -> "服务器返回 ${e.code}"
         is SizeMismatchException -> "安装包大小校验不一致，请重试"
         is SocketTimeoutException -> "下载超时，请换网络或重试"

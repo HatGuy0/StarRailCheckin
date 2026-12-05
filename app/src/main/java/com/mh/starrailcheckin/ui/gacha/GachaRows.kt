@@ -2,133 +2,90 @@ package com.mh.starrailcheckin.ui.gacha
 
 import android.widget.ImageView
 import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.viewinterop.AndroidView
 import com.mh.starrailcheckin.ui.components.AppCard
 import com.mh.starrailcheckin.ui.profile.EnkaImageLoader
 import com.mh.starrailcheckin.ui.profile.EnkaNameMap
-import org.json.JSONObject
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.theme.MiuixTheme
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
-private val Gold = Color(0xFFF5B041)
-private val Purple4 = Color(0xFFB388FF)
-private val LoseRed = Color(0xFFE53935)
-private val WinGreen = Color(0xFF43A047)
-
-/** 顶部单格指标卡。 */
+/** 出金行：头像 + 名称 + 第 N 抽 + 三色抽数条 + 独立歪章 */
 @Composable
-internal fun MetricCard(value: String, label: String, modifier: Modifier = Modifier) {
-    AppCard(modifier = modifier) {
-        Column(
-            modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp),
-            horizontalAlignment = Alignment.CenterHorizontally
-        ) {
-            Text(value, fontSize = 20.sp, fontWeight = FontWeight.Bold, color = MiuixTheme.colorScheme.primary)
-            Text(label, fontSize = 11.sp, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
-        }
-    }
-}
-
-/** 五星出金行。 */
-@Composable
-internal fun FiveStarRow(item: JSONObject, pity: Int, pool: Int, stats: GachaStats) {
-    val name = item.optString("name", "未知")
-    val time = item.optString("time").take(16)
-    val isChar = item.optString("itemType") == "角色" || pool == 0
-    val zhai = pool == 0 && stats.isStandard(name)
-    val zhaiText = if (pool == 0) (if (zhai) "歪" else "未歪") else ""
-
+internal fun FiveStarRow(entry: GoldEntry, pool: Int) {
+    val isChar = pool == 0
+    val time = formatTime(entry.epochMs)
     AppCard(modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp)) {
         Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                AvatarImage(name = name, isChar = isChar, modifier = Modifier.size(46.dp).padding(end = 10.dp))
-
+                AvatarImage(name = entry.name, isChar = isChar, modifier = Modifier.size(46.dp).padding(end = 10.dp))
                 Column(modifier = Modifier.weight(1f)) {
-                    Text(name, fontSize = 15.sp, fontWeight = FontWeight.Bold, color = Gold)
-                    Text(
-                        "$time  ·  ${stats.poolName(pool)}  ·  第 $pity 抽出金",
-                        fontSize = 11.sp,
-                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary
-                    )
+                    Text(entry.name, style = MiuixTheme.textStyles.body2, fontWeight = FontWeight.Bold, color = GachaPalette.Gold)
+                    val sub = buildString {
+                        if (time.isNotEmpty()) append(time).append("  ·  ")
+                        append("第 ${entry.pity} 抽")
+                        if (entry.bannerVersion.isNotEmpty()) append("  ·  ${entry.bannerVersion}")
+                    }
+                    Text(sub, style = MiuixTheme.textStyles.footnote2, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
                 }
-
-                if (zhaiText.isNotEmpty()) {
-                    Text(
-                        zhaiText,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = Color.White,
-                        modifier = Modifier
-                            .padding(start = 8.dp)
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(if (zhai) LoseRed else WinGreen)
-                            .padding(horizontal = 8.dp, vertical = 2.dp)
-                    )
+                if (entry.isUp == false) {
+                    LoseStamp(modifier = Modifier.padding(start = 4.dp))
                 }
             }
 
-            // 保底进度条
             val cap = if (pool == 1) 80 else 90
-            val fillW = pity.coerceIn(1, cap).toFloat()
-            val emptyW = (cap - pity.coerceIn(1, cap)).coerceAtLeast(0).toFloat()
-            val progressColor = if (zhai) LoseRed else WinGreen
-            val barBg = MiuixTheme.colorScheme.onSurfaceVariantSummary.copy(alpha = 0.18f)
-
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = 8.dp)
-                    .height(6.dp)
-                    .clip(RoundedCornerShape(3.dp))
-                    .background(barBg)
-            ) {
-                Box(
-                    modifier = Modifier
-                        .weight(fillW)
-                        .height(6.dp)
-                        .clip(RoundedCornerShape(3.dp))
-                        .background(progressColor)
-                )
-                if (emptyW > 0) Box(modifier = Modifier.weight(emptyW).height(6.dp))
-            }
-
-            Text(
-                "$pity 抽出金",
-                fontSize = 10.sp,
-                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                modifier = Modifier.padding(top = 3.dp)
-            )
+            PityBar(pity = entry.pity, cap = cap, modifier = Modifier.padding(top = 8.dp))
         }
     }
 }
 
-/** 四星简化行。 */
+/** 单条抽数进度条：颜色只表示抽数档，不代表歪否 */
 @Composable
-internal fun FourStarRow(item: JSONObject, pool: Int, stats: GachaStats) {
-    val name = item.optString("name", "未知")
-    val time = item.optString("time").take(16)
+private fun PityBar(pity: Int, cap: Int, modifier: Modifier = Modifier) {
+    val fill = pity.coerceIn(1, cap).toFloat()
+    val empty = (cap - pity.coerceIn(1, cap)).coerceAtLeast(0).toFloat()
+    val barBg = MiuixTheme.colorScheme.onSurfaceVariantSummary.copy(alpha = 0.18f)
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(5.dp)
+            .clip(RoundedCornerShape(3.dp))
+            .background(barBg)
+    ) {
+        Box(
+            modifier = Modifier
+                .weight(fill)
+                .height(5.dp)
+                .clip(RoundedCornerShape(3.dp))
+                .background(GachaPalette.byPity(pity))
+        )
+        if (empty > 0) Box(modifier = Modifier.weight(empty).height(5.dp))
+    }
+}
 
+/** 四星简化行 */
+@Composable
+internal fun FourStarRow(name: String, epochMs: Long, pool: Int) {
+    val time = formatTime(epochMs)
     AppCard(modifier = Modifier.fillMaxWidth().padding(bottom = 4.dp)) {
         Row(
             modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
@@ -139,20 +96,24 @@ internal fun FourStarRow(item: JSONObject, pool: Int, stats: GachaStats) {
                     .size(32.dp)
                     .padding(end = 10.dp)
                     .clip(CircleShape)
-                    .background(Purple4.copy(alpha = 0.13f)),
+                    .background(GachaPalette.Purple.copy(alpha = 0.13f)),
                 contentAlignment = Alignment.Center
             ) {
-                Text("4", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = Purple4, textAlign = TextAlign.Center)
+                Text("4", style = MiuixTheme.textStyles.body1, fontWeight = FontWeight.Bold, color = GachaPalette.Purple, textAlign = TextAlign.Center)
             }
             Column(modifier = Modifier.weight(1f)) {
-                Text(name, fontSize = 14.sp, color = MiuixTheme.colorScheme.onSurface)
-                Text("$time  ·  ${stats.poolName(pool)}", fontSize = 11.sp, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
+                Text(name, style = MiuixTheme.textStyles.body2, color = MiuixTheme.colorScheme.onSurface)
+                val sub = buildString {
+                    if (time.isNotEmpty()) append(time).append("  ·  ")
+                    append(if (pool == 1) "光锥池" else "角色池")
+                }
+                Text(sub, style = MiuixTheme.textStyles.footnote2, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
             }
         }
     }
 }
 
-/** 顶部「当前已垫 N 抽」占位行。 */
+/** 顶部「当前已垫 N 抽」占位行 */
 @Composable
 internal fun CarryRow(carry: Int) {
     AppCard(modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp)) {
@@ -168,23 +129,46 @@ internal fun CarryRow(carry: Int) {
                     .background(MiuixTheme.colorScheme.onSurfaceVariantSummary.copy(alpha = 0.13f)),
                 contentAlignment = Alignment.Center
             ) {
-                Text("?", fontSize = 22.sp, fontWeight = FontWeight.Bold, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
+                Text("?", style = MiuixTheme.textStyles.title3, fontWeight = FontWeight.Bold, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
             }
-            Text("已垫 $carry 抽", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = WinGreen)
+            Text("已垫 $carry 抽", style = MiuixTheme.textStyles.body2, fontWeight = FontWeight.Bold, color = GachaPalette.Green)
         }
     }
 }
 
 @Composable
-private fun AvatarImage(name: String, isChar: Boolean, modifier: Modifier = Modifier) {
+internal fun AvatarImage(name: String, isChar: Boolean, modifier: Modifier = Modifier) {
+    val id = if (isChar) EnkaNameMap.charIdForName(name) else EnkaNameMap.lcIdForName(name)
+    if (id <= 0) {
+        // 名称字典里没有这个角色/光锥（新版本未收录或字典未初始化）：画首字兜底，
+        // 不再拿 id=0 去打一串注定 404 的图床地址。
+        Box(
+            modifier = modifier.clip(CircleShape)
+                .background(MiuixTheme.colorScheme.onSurfaceVariantSummary.copy(alpha = 0.16f)),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                name.trim().take(1).ifEmpty { "?" },
+                style = MiuixTheme.textStyles.footnote1,
+                fontWeight = FontWeight.Bold,
+                color = MiuixTheme.colorScheme.onSurfaceVariantSummary
+            )
+        }
+        return
+    }
     AndroidView(
         factory = { ctx ->
             ImageView(ctx).apply { scaleType = ImageView.ScaleType.CENTER_CROP }
         },
         update = { iv ->
-            if (isChar) EnkaImageLoader.loadAvatar(iv.context, EnkaNameMap.charIdForName(name), iv)
-            else EnkaImageLoader.loadLightCone(iv.context, EnkaNameMap.lcIdForName(name), iv)
+            if (isChar) EnkaImageLoader.loadAvatar(iv.context, id, iv)
+            else EnkaImageLoader.loadLightCone(iv.context, id, iv)
         },
         modifier = modifier.clip(CircleShape)
     )
+}
+
+internal fun formatTime(epochMs: Long): String {
+    if (epochMs <= 0L) return ""
+    return SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.CHINA).format(Date(epochMs))
 }

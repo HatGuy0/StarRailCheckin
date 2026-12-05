@@ -7,11 +7,15 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
+/** 状态项归属分组：后台任务调度 / 系统权限。 */
+enum class StatusGroup { TASK, PERMISSION }
+
 /** 后台运行状态自检项：标题 + 是否正常 + 补充说明。 */
 data class StatusItem(
     val label: String,
     val ok: Boolean,
-    val detail: String
+    val detail: String,
+    val group: StatusGroup = StatusGroup.TASK
 )
 
 /**
@@ -52,10 +56,17 @@ object StatusHelper {
         if (Prefs.keepNotifyEnabled(context)) {
             val fgsAt = Prefs.lastFgsHeartbeatAt(context)
             val fgsOk = fgsAt > 0L && System.currentTimeMillis() - fgsAt < STALE_MS
+            val state = Prefs.fgsLastState(context)
+            val detail = when (state) {
+                "blocked" -> "后台受限被系统拦截：${Prefs.fgsLastMsg(context)}"
+                "error" -> "启动异常：${Prefs.fgsLastMsg(context)}"
+                else -> heartbeatText(fgsAt, "常驻保活通知")
+            }
+            val fgsStateOk = if (state == "blocked" || state == "error") false else fgsOk
             items += StatusItem(
                 "前台保活服务",
-                fgsOk,
-                heartbeatText(fgsAt, "常驻保活通知")
+                fgsStateOk,
+                detail
             )
         }
 
@@ -64,52 +75,97 @@ object StatusHelper {
             "电池优化白名单",
             PermissionHelper.isIgnoringBatteryOptimizations(context),
             if (PermissionHelper.isIgnoringBatteryOptimizations(context)) "未被后台省电限制"
-            else "建议加入忽略电池优化名单"
+            else "建议加入忽略电池优化名单",
+            StatusGroup.PERMISSION
         )
         items += StatusItem(
             "悬浮窗权限",
             PermissionHelper.canDrawOverlays(context),
             if (PermissionHelper.canDrawOverlays(context)) "可在后台上层弹出提醒"
-            else "后台弹窗可能被拦截"
+            else "后台弹窗可能被拦截",
+            StatusGroup.PERMISSION
         )
         items += StatusItem(
             "精确闹钟权限",
             PermissionHelper.canScheduleExactAlarm(context),
             if (PermissionHelper.canScheduleExactAlarm(context)) "允许精确定时"
-            else "到点提醒可能被推迟"
+            else "到点提醒可能被推迟",
+            StatusGroup.PERMISSION
         )
         items += StatusItem(
             "通知权限",
             PermissionHelper.hasNotificationPermission(context),
             if (PermissionHelper.hasNotificationPermission(context)) "允许发送通知"
-            else "提醒通知无法送达"
+            else "提醒通知无法送达",
+            StatusGroup.PERMISSION
         )
         items += StatusItem(
             "使用记录权限",
             PermissionHelper.hasUsageAccess(context),
             if (PermissionHelper.hasUsageAccess(context)) "可统计游戏游玩时长"
-            else "打卡时长统计不可用"
+            else "打卡时长统计不可用",
+            StatusGroup.PERMISSION
         )
         val a11y = PermissionHelper.isAccessibilityEnabled(context, KeepAliveAccessibilityService::class.java)
         items += StatusItem(
             "无障碍服务",
             a11y,
             if (a11y) "保活与游戏前台监听已启用"
-            else "未开启无障碍，后台留存与桌面启动检测受限"
+            else "未开启无障碍，后台留存与桌面启动检测受限",
+            StatusGroup.PERMISSION
         )
 
         // 后台调度栈口径（只读说明）：WM 系统托管兜底 + 闹钟精确兜底 + 联网恢复补跑三栈
         items += StatusItem(
             "后台调度栈",
             true,
-            "WM 兜底：提醒/体力 15min、签到/Cookie 60min；闹钟兜底 15min；联网恢复补跑"
+            "WM 兜底：提醒 15min；签到/便笺/Cookie 60min；闹钟兜底 60min；联网恢复补跑"
         )
 
+        // 提醒送达观测（无样本时不占位）
+        remindDeliveryItem(context)?.let { items += it }
+        // 今日后台唤醒 / 联网汇总
+        items += todaySummaryItem(context)
+        // 电量影响采样（无样本时不占位）
+        batteryItem(context)?.let { items += it }
         // 下次提醒时刻
         val next = nextRemindText(context)
         items += StatusItem("下次提醒", true, next)
 
         return items
+    }
+
+    /** 今日四个后台任务的唤醒次数与联网成功次数汇总。 */
+    private fun todaySummaryItem(context: Context): StatusItem {
+        val tasks = listOf(Prefs.TASK_REMIND, Prefs.TASK_STAMINA, Prefs.TASK_SIGN, Prefs.TASK_COOKIE)
+        val run = tasks.sumOf { Prefs.taskRunToday(context, it) }
+        val ok = tasks.sumOf { Prefs.taskOkToday(context, it) }
+        val detail = if (run == 0) "今日暂无后台执行记录" else "今日唤醒 $run 次，联网成功 $ok 次"
+        return StatusItem("今日后台汇总", true, detail)
+    }
+
+    /** 最近一次后台任务执行时记录的电量样本；无样本不占位。 */
+    private fun batteryItem(context: Context): StatusItem? {
+        val pct = Prefs.batterySamplePct(context)
+        if (pct < 0) return null
+        val charging = Prefs.batterySampleCharging(context)
+        val at = Prefs.batterySampleAt(context)
+        val timeText = if (at > 0L) " · ${successText(at)}" else ""
+        val detail = "最近电量 $pct%（${if (charging) "充电中" else "未充电"}）$timeText"
+        return StatusItem("电量采样", true, detail)
+    }
+
+    /** 提醒送达观测：到点触发 / 上屏 / 通知兜底 / 送达率；无样本（未触发过）时不占位。 */
+    private fun remindDeliveryItem(context: Context): StatusItem? {
+        val fire = Prefs.remindFire(context)
+        if (fire <= 0) return null
+        val shown = Prefs.remindShown(context)
+        val notifyOk = Prefs.remindNotifyOk(context)
+        val notifyFail = Prefs.remindNotifyFail(context)
+        val delivered = shown + notifyOk
+        val pct = delivered * 100 / fire
+        val detail = "到点 $fire 次；上屏 $shown；通知兜底送达 $notifyOk、失败 $notifyFail；送达率 $pct%"
+        return StatusItem("提醒送达", true, detail)
     }
 
     private fun taskItem(context: Context, label: String, task: String, what: String): StatusItem {
@@ -118,11 +174,20 @@ object StatusHelper {
         val success = Prefs.workerSuccessAt(context, task)
         // Guard 时间戳 = 最近一次真正拿到执行权、发起联网的时刻（区别于被触发但被跨栈去重/节流跳过的心跳）。
         val lastRun = Prefs.lastBackgroundRunAt(context, task)
-        val ok = beat > 0L && now - beat < STALE_MS
+        val runToday = Prefs.taskRunToday(context, task)
+        val okToday = Prefs.taskOkToday(context, task)
+        val errMsg = Prefs.taskErrorMsg(context, task)
+        val errAt = Prefs.taskErrorAt(context, task)
+        val skipMsg = Prefs.taskSkipMsg(context, task)
+        val skipAt = Prefs.taskSkipAt(context, task)
+        val ok = beat > 0L && now - beat < STALE_MS && errMsg.isBlank()
         val detail = buildString {
             append(heartbeatText(beat, what))
             if (lastRun > 0L) append("；最近联网：${successText(lastRun)}")
             if (success > 0L) append("；最近成功：${successText(success)}")
+            if (runToday > 0) append("；今日 $okToday/$runToday 次成功")
+            if (errMsg.isNotBlank()) append("；最近异常：$errMsg（${successText(errAt)}）")
+            if (skipMsg.isNotBlank()) append("；最近跳过：$skipMsg（${successText(skipAt)}）")
         }
         return StatusItem(label, ok, detail)
     }

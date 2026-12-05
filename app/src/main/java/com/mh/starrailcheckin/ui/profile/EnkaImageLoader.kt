@@ -19,6 +19,9 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.security.MessageDigest
 
+/** 图片加载三态：供 Compose 组件区分占位 / 失败重试。 */
+enum class ImageLoadState { Loading, Success, Failed }
+
 /**
  * 图片加载器（全角色内置 + 新角色云端兜底）
  *
@@ -43,37 +46,78 @@ object EnkaImageLoader {
     /** 共享 IO 作用域：SupvisorJob 隔离单次任务失败；页面退出后靠弱引用 + attached 校验放弃回写。 */
     private val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
-    /** 角色头像（内置98张 WebP） */
-    fun loadAvatar(ctx: Context, aid: Int, iv: ImageView) {
+    /** 角色头像（内置98张 WebP）；解码后裁透明边，避免网络头像主体在圆框内缩小留白。 */
+    fun loadAvatar(ctx: Context, aid: Int, iv: ImageView, onState: ((ImageLoadState) -> Unit)? = null) {
         val key = "avatar_$aid"
-        if (tryAssets(ctx, listOf("avatar/$aid.webp", "avatar/$aid.png"), key, iv)) return
-        loadFromNetwork(ctx, key, fullUrls("icon/character/$aid.png"), iv, maxEdge = 256)
+        memCache.get(key)?.let { iv.setImageBitmap(it); onState?.invoke(ImageLoadState.Success); return }
+        for (p in listOf("avatar/$aid.webp", "avatar/$aid.png")) {
+            val bmp = runCatching {
+                ctx.assets.open(p).use { BitmapSampler.decodeStream(it, 256) }
+            }.getOrNull()
+            if (bmp != null) {
+                val trimmed = BitmapSampler.trimTransparent(bmp)
+                memCache.put(key, trimmed)
+                if (trimmed !== bmp) bmp.recycle()
+                iv.background = null; iv.setImageBitmap(trimmed)
+                onState?.invoke(ImageLoadState.Success); return
+            }
+        }
+        val disk = File(ctx.cacheDir, md5(key))
+        if (disk.exists() && disk.length() > 500) {
+            val bmp = decodeDiskOrPurge(disk, 256)
+            if (bmp != null) {
+                val trimmed = BitmapSampler.trimTransparent(bmp)
+                memCache.put(key, trimmed)
+                if (trimmed !== bmp) bmp.recycle()
+                iv.background = null; iv.setImageBitmap(trimmed)
+                onState?.invoke(ImageLoadState.Success); return
+            }
+        }
+        loadFromNetwork(
+            ctx, key, fullUrls("icon/character/$aid.png"), iv, maxEdge = 256,
+            postProcess = { BitmapSampler.trimTransparent(it) }, onState = onState
+        )
     }
 
-    /** 光锥（内置 PNG） */
-    fun loadLightCone(ctx: Context, lid: Int, iv: ImageView) {
+    /** 光锥（内置 PNG，方形小 icon，供列表/分享缩略） */
+    fun loadLightCone(ctx: Context, lid: Int, iv: ImageView, onState: ((ImageLoadState) -> Unit)? = null) {
         val key = "lc_$lid"
-        if (tryAssets(ctx, listOf("lightcone/$lid.webp", "lightcone/$lid.png"), key, iv)) return
-        loadFromNetwork(ctx, key, fullUrls("icon/light_cone/$lid.png"), iv, maxEdge = 256)
+        if (tryAssets(ctx, listOf("lightcone/$lid.webp", "lightcone/$lid.png"), key, iv)) {
+            onState?.invoke(ImageLoadState.Success); return
+        }
+        loadFromNetwork(ctx, key, fullUrls("icon/light_cone/$lid.png"), iv, maxEdge = 256, onState = onState)
+    }
+
+    /** 光锥竖版大图（详情卡片用）：assets 优先，否则网络 light_cone_portrait 竖版立绘。 */
+    fun loadLightConePortrait(ctx: Context, lid: Int, iv: ImageView, onState: ((ImageLoadState) -> Unit)? = null) {
+        val key = "lcp_$lid"
+        if (tryAssets(ctx, listOf("lightcone_portrait/$lid.webp", "lightcone_portrait/$lid.png"), key, iv)) {
+            onState?.invoke(ImageLoadState.Success); return
+        }
+        loadFromNetwork(ctx, key, fullUrls("image/light_cone_portrait/$lid.png"), iv, maxEdge = 512, onState = onState)
     }
 
     /** 遗器（内置 PNG） */
-    fun loadRelic(ctx: Context, setId: Int, type: Int, iv: ImageView) {
+    fun loadRelic(ctx: Context, setId: Int, type: Int, iv: ImageView, onState: ((ImageLoadState) -> Unit)? = null) {
         val suffix = when (type) {
             1 -> "_0"; 2 -> "_1"; 3 -> "_2"; 4 -> "_3"; 5 -> "_0"; 6 -> "_1"; else -> "_0"
         }
         val key = "relic_${setId}_$suffix"
-        if (tryAssets(ctx, listOf("relic/$setId$suffix.webp", "relic/$setId$suffix.png"), key, iv)) return
-        loadFromNetwork(ctx, key, fullUrls("icon/relic/$setId$suffix.png"), iv, maxEdge = 256)
+        if (tryAssets(ctx, listOf("relic/$setId$suffix.webp", "relic/$setId$suffix.png"), key, iv)) {
+            onState?.invoke(ImageLoadState.Success); return
+        }
+        loadFromNetwork(ctx, key, fullUrls("icon/relic/$setId$suffix.png"), iv, maxEdge = 256, onState = onState)
     }
 
     /** 角色立绘：优先 assets webp，再网络 */
-    fun loadPortrait(ctx: Context, aid: Int, iv: ImageView) {
+    fun loadPortrait(ctx: Context, aid: Int, iv: ImageView, onState: ((ImageLoadState) -> Unit)? = null) {
         val key = "portrait_$aid"
         val candidates = listOf("portrait/$aid.webp", "portrait/$aid.png")
-        if (tryAssets(ctx, candidates, key, iv)) return
+        if (tryAssets(ctx, candidates, key, iv)) {
+            onState?.invoke(ImageLoadState.Success); return
+        }
         val rel = "image/character_portrait/$aid.png"
-        loadFromNetwork(ctx, key, fullUrls(rel), iv, maxEdge = 1024)
+        loadFromNetwork(ctx, key, fullUrls(rel), iv, maxEdge = 1024, onState = onState)
     }
 
     /**
@@ -128,34 +172,100 @@ object EnkaImageLoader {
         return null
     }
 
+    /** 通用阻塞取图：内存 → assets → 磁盘 → 网络。供分享图等 IO 线程阻塞场景使用。 */
+    private fun blockingAssetOrNetwork(
+        ctx: Context, key: String, assetPaths: List<String>, relPath: String, maxEdge: Int
+    ): Bitmap? {
+        memCache.get(key)?.let { return it }
+        for (p in assetPaths) {
+            val bmp = runCatching {
+                ctx.assets.open(p).use { BitmapSampler.decodeStream(it, maxEdge) }
+            }.getOrNull()
+            if (bmp != null) { memCache.put(key, bmp); return bmp }
+        }
+        val disk = File(ctx.cacheDir, md5(key))
+        if (disk.exists() && disk.length() > 500) {
+            val bmp = decodeDiskOrPurge(disk, maxEdge)
+            if (bmp != null) { memCache.put(key, bmp); return bmp }
+        }
+        for (u in fullUrls(relPath)) {
+            val raw = runCatching {
+                val conn = URL(u).openConnection() as HttpURLConnection
+                conn.connectTimeout = 10000
+                conn.readTimeout = 20000
+                conn.instanceFollowRedirects = true
+                val data = conn.inputStream.use { it.readBytes() }
+                BitmapSampler.decodeByteArray(data, maxEdge)
+            }.getOrNull() ?: continue
+            val scale = maxEdge.toFloat() / maxOf(raw.width, raw.height)
+            val scaled = if (scale < 1f) Bitmap.createScaledBitmap(
+                raw,
+                (raw.width * scale).toInt().coerceAtLeast(1),
+                (raw.height * scale).toInt().coerceAtLeast(1),
+                true
+            ) else raw
+            runCatching { FileOutputStream(disk).use { scaled.compress(Bitmap.CompressFormat.WEBP, 80, it) } }
+            if (scaled != raw) raw.recycle()
+            memCache.put(key, scaled)
+            return scaled
+        }
+        return null
+    }
+
+    /** 光锥 Bitmap（分享图用，阻塞）。 */
+    fun lightConeBitmap(ctx: Context, tid: Int): Bitmap? {
+        if (tid == 0) return null
+        return blockingAssetOrNetwork(
+            ctx, "lc_$tid",
+            listOf("lightcone/$tid.webp", "lightcone/$tid.png"),
+            "icon/light_cone/$tid.png", 256
+        )
+    }
+
+    /** 遗器 Bitmap（分享图用，阻塞）。 */
+    fun relicBitmap(ctx: Context, setId: Int, type: Int): Bitmap? {
+        if (setId == 0) return null
+        val suffix = when (type) {
+            1 -> "_0"; 2 -> "_1"; 3 -> "_2"; 4 -> "_3"; 5 -> "_0"; 6 -> "_1"; else -> "_0"
+        }
+        return blockingAssetOrNetwork(
+            ctx, "relic_${setId}_$suffix",
+            listOf("relic/$setId$suffix.webp", "relic/$setId$suffix.png"),
+            "icon/relic/$setId$suffix.png", 256
+        )
+    }
+
     /** 技能图标：iconPath 形如 "icon/skill/1506_basic_atk.png" */
-    fun loadMihomoIcon(ctx: Context, iconPath: String, iv: ImageView) {
-        if (iconPath.isBlank()) { showPlaceholder(iv); return }
+    fun loadMihomoIcon(ctx: Context, iconPath: String, iv: ImageView, onState: ((ImageLoadState) -> Unit)? = null) {
+        if (iconPath.isBlank()) { showPlaceholder(iv); onState?.invoke(ImageLoadState.Failed); return }
         if (iconPath.startsWith("http://") || iconPath.startsWith("https://")) {
-            loadUrl(ctx, iconPath, iv, maxEdge = 512)
+            loadUrl(ctx, iconPath, iv, maxEdge = 512, onState = onState)
             return
         }
         val key = "mihomo_$iconPath"
         // assets 里是 skill/{name}.webp（把 .png 换成 .webp）
         val fileName = iconPath.substringAfter("icon/")           // skill/1506_basic_atk.png
         val webpName = fileName.substringBeforeLast(".") + ".webp" // skill/1506_basic_atk.webp
-        if (tryAssets(ctx, listOf(webpName, fileName), key, iv)) return
-        loadFromNetwork(ctx, key, fullUrls(iconPath), iv, maxEdge = 512)
+        if (tryAssets(ctx, listOf(webpName, fileName), key, iv)) {
+            onState?.invoke(ImageLoadState.Success); return
+        }
+        loadFromNetwork(ctx, key, fullUrls(iconPath), iv, maxEdge = 512, onState = onState)
     }
 
     /** 通用直链图片（公告封面等）：内存 → 磁盘缓存 → 单源网络，复用 WebP 压缩与 LRU 上限。 */
-    fun loadUrl(ctx: Context, url: String, iv: ImageView, maxEdge: Int = 1024, quality: Int = 80) {
-        if (url.isBlank()) { showPlaceholder(iv); return }
+    fun loadUrl(ctx: Context, url: String, iv: ImageView, maxEdge: Int = 1024, quality: Int = 80, onState: ((ImageLoadState) -> Unit)? = null) {
+        if (url.isBlank()) { showPlaceholder(iv); onState?.invoke(ImageLoadState.Failed); return }
         val key = "url_" + md5(url)
-        memCache.get(key)?.let { iv.setImageBitmap(it); return }
+        memCache.get(key)?.let { iv.setImageBitmap(it); onState?.invoke(ImageLoadState.Success); return }
         val disk = File(ctx.cacheDir, md5(key))
         if (disk.exists() && disk.length() > 500) {
             try {
                 val bmp = decodeDiskOrPurge(disk, maxEdge)
-                if (bmp != null) { memCache.put(key, bmp); iv.background = null; iv.setImageBitmap(bmp); return }
+                if (bmp != null) { memCache.put(key, bmp); iv.background = null; iv.setImageBitmap(bmp); onState?.invoke(ImageLoadState.Success); return }
             } catch (_: Exception) {}
         }
         showPlaceholder(iv)
+        onState?.invoke(ImageLoadState.Loading)
         val ivRef = WeakReference(iv)
         ioScope.launch {
             var raw: Bitmap? = null
@@ -192,6 +302,9 @@ object EnkaImageLoader {
                 val target = ivRef.get()
                 if (final != null && target != null && target.isAttachedToWindow) {
                     memCache.put(key, final); target.background = null; target.setImageBitmap(final)
+                    onState?.invoke(ImageLoadState.Success)
+                } else {
+                    onState?.invoke(ImageLoadState.Failed)
                 }
             }
         }
@@ -275,16 +388,20 @@ object EnkaImageLoader {
         return false
     }
 
-    private fun loadFromNetwork(ctx: Context, key: String, urls: List<String>, iv: ImageView, maxEdge: Int) {
-        memCache.get(key)?.let { iv.setImageBitmap(it); return }
+    private fun loadFromNetwork(
+        ctx: Context, key: String, urls: List<String>, iv: ImageView, maxEdge: Int,
+        postProcess: ((Bitmap) -> Bitmap)? = null, onState: ((ImageLoadState) -> Unit)? = null
+    ) {
+        memCache.get(key)?.let { iv.setImageBitmap(it); onState?.invoke(ImageLoadState.Success); return }
         val disk = File(ctx.cacheDir, md5(key))
         if (disk.exists() && disk.length() > 500) {
             try {
                 val bmp = decodeDiskOrPurge(disk, maxEdge)
-                if (bmp != null) { memCache.put(key, bmp); iv.background = null; iv.setImageBitmap(bmp); return }
+                if (bmp != null) { memCache.put(key, bmp); iv.background = null; iv.setImageBitmap(bmp); onState?.invoke(ImageLoadState.Success); return }
             } catch (_: Exception) {}
         }
         showPlaceholder(iv)
+        onState?.invoke(ImageLoadState.Loading)
         val ivRef = WeakReference(iv)
         ioScope.launch {
             var raw: Bitmap? = null
@@ -312,18 +429,26 @@ object EnkaImageLoader {
                     val scaled = if (scale < 1f)
                         Bitmap.createScaledBitmap(bmp, (w * scale).toInt(), (h * scale).toInt(), true)
                     else bmp
+                    val processed = if (postProcess != null) {
+                        val p = postProcess(scaled)
+                        if (p !== scaled) scaled.recycle()
+                        p
+                    } else scaled
                     try {
-                        FileOutputStream(disk).use { out -> scaled.compress(Bitmap.CompressFormat.WEBP, 80, out) }
+                        FileOutputStream(disk).use { out -> processed.compress(Bitmap.CompressFormat.WEBP, 80, out) }
                     } catch (_: Exception) {}
-                    if (scaled != bmp) bmp.recycle()
+                    if (scaled != bmp && processed === scaled) bmp.recycle()
                     trimCache(ctx)
-                    scaled
+                    processed
                 }
             }.getOrNull()
             withContext(Dispatchers.Main) {
                 val target = ivRef.get()
                 if (final != null && target != null && target.isAttachedToWindow) {
                     memCache.put(key, final); target.background = null; target.setImageBitmap(final)
+                    onState?.invoke(ImageLoadState.Success)
+                } else {
+                    onState?.invoke(ImageLoadState.Failed)
                 }
             }
         }

@@ -1,5 +1,6 @@
 package com.mh.starrailcheckin
 
+import com.mh.starrailcheckin.ui.components.snack
 import android.annotation.SuppressLint
 import android.os.Bundle
 import android.os.Handler
@@ -129,7 +130,7 @@ class LoginWebViewActivity : AppCompatActivity() {
         Thread {
             val result = MicaApi.completeWebLogin(this, cookie)
             runOnUiThread {
-                Toast.makeText(this, result.first, Toast.LENGTH_LONG).show()
+                snack(this, result.first, long = true)
                 if (result.second) finish()
             }
         }.start()

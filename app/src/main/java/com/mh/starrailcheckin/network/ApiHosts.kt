@@ -37,6 +37,15 @@ object ApiHosts {
     const val GITHUB_RAW_MIAO = "https://raw.githubusercontent.com/yoimiya-kokomi/miao-plugin/master"
     const val JSDELIVERT_MIAO = "https://cdn.jsdelivr.net/gh/yoimiya-kokomi/miao-plugin@master"
 
+    // —— 多渠道推送通道域名 ——
+    const val BARK_API = "https://api.day.app"
+    const val SERVERCHAN_API = "https://sctapi.ftqq.com"
+    const val TELEGRAM_API = "https://api.telegram.org"
+    const val DISCORD_WEBHOOK = "https://discord.com/api/webhooks"
+    const val PUSHDEER_API = "https://api2.pushdeer.com"
+    const val WXPUSHER_API = "https://wxpusher.zjiecode.com"
+    const val PUSHPLUS_API = "https://www.pushplus.plus"
+
     /** GitHub raw / Releases 国内代理前缀（按连通性排序依次回退，末尾保留斜杠）。 */
     val GH_PROXIES = listOf(
         "https://gh-proxy.org/",

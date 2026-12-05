@@ -35,9 +35,7 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
 /**
  * 提醒弹窗（Miuix / MIUI 风格，Compose 通道，Activity 与悬浮窗复用同一套）。
  *
- * 透明背景上居中一张 Miuix 卡片：不铺全屏背景，不使用 backdrop 液态玻璃。
- * 可选自定义背景图铺满整个卡片（叠一层压暗遮罩保证文字可读）；无图时走 Miuix 默认卡片色。
- * 配色跟随 Miuix 主题深浅自适应；声音 / 震动 / 锁屏 / snooze 由载体 Activity/悬浮窗负责。
+ * 常规外观：透明背景上居中一张 Miuix 卡片，可叠自定义背景图。
  */
 @Composable
 fun RemindGlassDialog(
@@ -52,9 +50,16 @@ fun RemindGlassDialog(
     val scheme = MiuixTheme.colorScheme
     val hasBg = background != null
 
-    val titleColor = if (hasBg) Color.White else scheme.onSurface
-    val messageColor = if (hasBg) Color.White.copy(alpha = 0.85f) else scheme.onSurfaceSecondary
+    val titleColor = when {
+        hasBg -> Color.White
+        else -> scheme.onSurface
+    }
+    val messageColor = when {
+        hasBg -> Color.White.copy(alpha = 0.85f)
+        else -> scheme.onSurfaceSecondary
+    }
 
+    val cardShape = RoundedCornerShape(16.dp)
     Box(
         modifier = Modifier.fillMaxSize(),
         contentAlignment = Alignment.Center
@@ -63,75 +68,96 @@ fun RemindGlassDialog(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 28.dp)
-                .shadow(
-                    elevation = 8.dp,
-                    shape = RoundedCornerShape(16.dp),
-                    clip = true
-                ),
+                .shadow(elevation = 8.dp, shape = cardShape, clip = true),
             colors = CardDefaults.defaultColors()
         ) {
-            Box {
-                // 自定义背景图铺满整个卡片（含外圈）+ 压暗遮罩；无图时透出 Miuix 默认卡片色
-                if (background != null) {
-                    Image(
-                        bitmap = background.asImageBitmap(),
-                        contentDescription = stringResource(R.string.home_custom_bg),
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier.matchParentSize()
-                    )
-                    Box(
-                        modifier = Modifier
-                            .matchParentSize()
-                            .background(Color.Black.copy(alpha = 0.32f))
-                    )
-                }
+            CardBody(
+                title = title,
+                message = message,
+                launchLabel = launchLabel,
+                background = background,
+                titleColor = titleColor,
+                messageColor = messageColor,
+                onLaunch = onLaunch,
+                onSnooze = onSnooze,
+                onClose = onClose
+            )
+        }
+    }
+}
 
-                Column(Modifier.padding(20.dp)) {
-                    Text(
-                        text = title,
-                        style = MiuixTheme.textStyles.title1,
-                        color = titleColor,
-                        textAlign = TextAlign.Center,
-                        modifier = Modifier.fillMaxWidth()
-                    )
+@Composable
+private fun CardBody(
+    title: String,
+    message: String,
+    launchLabel: String,
+    background: Bitmap?,
+    titleColor: Color,
+    messageColor: Color,
+    onLaunch: () -> Unit,
+    onSnooze: () -> Unit,
+    onClose: () -> Unit,
+) {
+    Box {
+        // 自定义背景图铺满整个卡片（含外圈）+ 压暗遮罩；无图时透出 Miuix 默认卡片色
+        if (background != null) {
+            Image(
+                bitmap = background.asImageBitmap(),
+                contentDescription = stringResource(R.string.home_custom_bg),
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.matchParentSize()
+            )
+            Box(
+                modifier = Modifier
+                    .matchParentSize()
+                    .background(Color.Black.copy(alpha = 0.32f))
+            )
+        }
 
-                    Spacer(Modifier.height(10.dp))
+        Column(Modifier.padding(20.dp)) {
+            Text(
+                text = title,
+                style = MiuixTheme.textStyles.title1,
+                color = titleColor,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.fillMaxWidth()
+            )
 
-                    Text(
-                        text = message,
-                        style = MiuixTheme.textStyles.body2,
-                        color = messageColor,
-                        textAlign = TextAlign.Center,
-                        modifier = Modifier.fillMaxWidth()
-                    )
+            Spacer(Modifier.height(10.dp))
 
-                    Spacer(Modifier.height(20.dp))
+            Text(
+                text = message,
+                style = MiuixTheme.textStyles.body2,
+                color = messageColor,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.fillMaxWidth()
+            )
 
-                    // 主按钮：MIUI 主色（primary 蓝）实心
-                    Button(
-                        onClick = onLaunch,
-                        colors = ButtonDefaults.buttonColorsPrimary(),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Text(launchLabel)
-                    }
+            Spacer(Modifier.height(20.dp))
 
-                    Spacer(Modifier.height(10.dp))
+            // 主按钮：MIUI 主色（primary 蓝）实心
+            Button(
+                onClick = onLaunch,
+                colors = ButtonDefaults.buttonColorsPrimary(),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(launchLabel)
+            }
 
-                    // 并排次要文字按钮
-                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        TextButton(
-                            text = stringResource(R.string.remind_snooze),
-                            onClick = onSnooze,
-                            modifier = Modifier.weight(1f)
-                        )
-                        TextButton(
-                            text = stringResource(R.string.remind_close),
-                            onClick = onClose,
-                            modifier = Modifier.weight(1f)
-                        )
-                    }
-                }
+            Spacer(Modifier.height(10.dp))
+
+            // 并排次要文字按钮
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                TextButton(
+                    text = stringResource(R.string.remind_snooze),
+                    onClick = onSnooze,
+                    modifier = Modifier.weight(1f)
+                )
+                TextButton(
+                    text = stringResource(R.string.remind_close),
+                    onClick = onClose,
+                    modifier = Modifier.weight(1f)
+                )
             }
         }
     }

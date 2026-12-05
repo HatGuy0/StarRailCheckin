@@ -1,5 +1,6 @@
 package com.mh.starrailcheckin.ui.gacha
 
+import com.mh.starrailcheckin.network.MicaApi
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
@@ -9,75 +10,70 @@ import android.graphics.RectF
 import android.graphics.Shader
 import android.graphics.Typeface
 import org.json.JSONArray
-import org.json.JSONObject
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
 /**
  * 生成可分享的抽卡统计长图（1080 宽，内容自适应高度）。
- * 纯 Canvas 绘制，不依赖 Compose/XML，保证在任何设备上输出一致。
+ *
+ * 口径与页面完全一致：直接复用 [GachaStats]（歪判定走卡池表 UP 名单、水位/平均按池计算），
+ * 输出只有数值与图形，不含任何欧非称号或评语。
  */
 object GachaShareImage {
 
-    private val standardChars = WarpPlanner.STANDARD_CHARS
-
-    private data class PoolStat(val pulls: Int, val five: Int, val carry: Int)
-
-    fun create(recordsJson: String, uid: String, region: String): Bitmap {
+    fun create(
+        recordsJson: String,
+        uid: String,
+        region: String,
+        jade: Int = 0,
+        pass: Int = 0,
+        std: Int = 0
+    ): Bitmap {
         val arr = runCatching { JSONArray(recordsJson) }.getOrElse { JSONArray() }
-        val records = mutableListOf<JSONObject>()
-        for (i in 0 until arr.length()) arr.optJSONObject(i)?.let { records.add(it) }
+        val objs = ArrayList<org.json.JSONObject>()
+        for (i in 0 until arr.length()) arr.optJSONObject(i)?.let { objs.add(it) }
+        val stats = GachaStats(GachaRecordParser.parseAll(objs))
 
-        val total = records.size
-        val five = records.filter { it.optInt("rank", 1) >= 5 }
-        val rate = if (total > 0) five.size * 100.0 / total else 0.0
-        val avgPity = if (five.isNotEmpty()) total.toDouble() / five.size else 0.0
+        val total = stats.totalPulls
+        val five = stats.totalFive
+        val rate = if (total > 0) five * 100.0 / total else 0.0
+        val avgPity = stats.avgPity
         val starJade = total * 160L
-        val ouLabel = when {
-            five.isEmpty() -> "—"
-            avgPity <= 55 -> "欧皇"
-            avgPity <= 65 -> "小欧"
-            avgPity <= 75 -> "亚洲"
-            avgPity <= 85 -> "非酋"
-            else -> "酋长"
+
+        val charStats = stats.stats(WarpPlanner.POOL_CHAR)
+        val lcStats = stats.stats(WarpPlanner.POOL_LC)
+        val stdStats = stats.stats(2)
+
+        // 平均出金抽数在模型分布中的分位（角色池有记录时按角色池口径，否则按光锥池）
+        val useChar = charStats.fiveCount > 0 || lcStats.fiveCount == 0
+        val params = if (useChar) PityParams.CHAR else PityParams.LC
+        val percentile = PityModel.percentileOfAvgPity(params, avgPity)
+
+        val upPulls = jade / 160 + pass
+        val charGuaranteed = charStats.guaranteed
+        val guaranteeText = when {
+            charStats.fiveCount == 0 -> "暂无角色出金记录"
+            charGuaranteed -> "大保底 · 下金必 UP（已垫 ${charStats.carry} 抽）"
+            else -> "小保底 · 下金 50% UP（已垫 ${charStats.carry} 抽）"
         }
 
-        fun poolStat(type: Int): PoolStat {
-            val list = records.filter { it.optInt("gachaType", 0) == type }
-            var cur = 0
-            list.reversed().forEach {
-                if (it.optInt("rank", 1) >= 5) cur = 0 else cur++
-            }
-            return PoolStat(list.size, list.count { it.optInt("rank", 1) >= 5 }, cur)
-        }
-
-        val charPool = poolStat(11)
-        val lcPool = poolStat(12)
-        val stdPool = poolStat(1)
-
-        val pityById = HashMap<String, Int>()
-        var cur = 0
-        records.reversed().forEach { r ->
-            if (r.optInt("rank", 1) >= 5) {
-                cur += 1
-                pityById[r.optString("id")] = cur
-                cur = 0
-            } else {
-                cur += 1
-            }
-        }
-        val displayFive = five.take(30)
+        val displayFive = stats.fiveStars(WarpPlanner.POOL_CHAR)
+            .ifEmpty { stats.fiveStars(WarpPlanner.POOL_LC) }
+            .reversed()
+            .take(30)
 
         val w = 1080
         val margin = 48f
         val headerH = 330f
         val metricsH = 300f
         val poolH = 390f
+        val snapshotH = 140f
         val listTitleH = 100f
         val listRowH = 70f
         val footerH = 120f
-        val height = (headerH + metricsH + poolH + listTitleH + displayFive.size.coerceAtLeast(1) * listRowH + footerH).toInt()
+        val height = (headerH + metricsH + poolH + snapshotH + listTitleH +
+            displayFive.size.coerceAtLeast(1) * listRowH + footerH).toInt()
 
         val bmp = Bitmap.createBitmap(w, height, Bitmap.Config.ARGB_8888)
         val c = Canvas(bmp)
@@ -96,6 +92,7 @@ object GachaShareImage {
             this.color = color
             typeface = if (isBold) bold else normal
         }
+        fun f1(v: Double) = GachaStats.fmt1(v)
 
         var y = 82f
         c.drawText("星穹铁道 · 跃迁统计", margin, y, paint(54f, Color.parseColor("#241F3D"), true))
@@ -103,7 +100,7 @@ object GachaShareImage {
         val date = SimpleDateFormat("yyyy-MM-dd", Locale.CHINA).format(Date())
         val sub = buildString {
             if (uid.isNotBlank()) append("UID $uid")
-            if (region.isNotBlank()) append("  ·  $region")
+            if (region.isNotBlank()) append("  ·  ${MicaApi.regionName(region)}")
             append("  ·  $date")
         }
         c.drawText(sub, margin, y, paint(26f, Color.parseColor("#726C8C")))
@@ -126,11 +123,11 @@ object GachaShareImage {
         val cardH = 120f
         val metrics = listOf(
             "总抽数" to "$total",
-            "五星数量" to "${five.size}",
+            "出金数" to "$five",
             "五星出率" to "%.1f%%".format(Locale.CHINA, rate),
-            "平均抽/金" to if (five.isEmpty()) "—" else "%.1f".format(Locale.CHINA, avgPity),
-            "欧非评价" to ouLabel,
-            "历史星琼" to "$starJade"
+            "平均抽/金" to if (five == 0) "—" else f1(avgPity),
+            "平均抽数分位" to if (five == 0) "—" else "$percentile%",
+            "折合星琼" to "$starJade"
         )
         metrics.forEachIndexed { i, (label, value) ->
             val col = i % 3
@@ -152,51 +149,84 @@ object GachaShareImage {
         c.drawText("卡池统计", margin, y, paint(34f, Color.parseColor("#241F3D"), true))
         y += 22f
         val poolRows = listOf(
-            "角色池" to charPool,
-            "光锥池" to lcPool,
-            "常驻池" to stdPool
+            "角色池" to charStats,
+            "光锥池" to lcStats,
+            "常驻池" to stdStats
         )
-        poolRows.forEachIndexed { i, (name, stat) ->
+        poolRows.forEachIndexed { i, (name, ps) ->
             val top = y + i * 112f
             drawCard(c, margin, top, w - margin, top + 96f)
-            val r = if (stat.pulls > 0) stat.five * 100.0 / stat.pulls else 0.0
             c.drawText(name, margin + 28f, top + 42f, paint(30f, Color.parseColor("#241F3D"), true))
-            val right = "已垫 %d 抽".format(stat.carry)
+            val right = "水位 %d / %d".format(ps.carry, ps.cap)
             val pRight = paint(24f, Color.parseColor("#8A849F"))
             pRight.textAlign = Paint.Align.RIGHT
             c.drawText(right, w - margin - 28f, top + 42f, pRight)
-            val detail = "%d 抽  ·  %d 金  ·  出率 %.1f%%".format(Locale.CHINA, stat.pulls, stat.five, r)
+            val detail = buildString {
+                append("${ps.totalPulls} 抽  ·  ${ps.fiveCount} 金")
+                if (ps.isJudged && ps.fiveCount > 0) {
+                    append("  ·  UP ${ps.upCount}")
+                    if (ps.loseCount > 0) append("  ·  歪 ${ps.loseCount}")
+                }
+                if (ps.fiveCount > 0) append("  ·  平均 ${f1(ps.avgPity)} 抽")
+            }
             c.drawText(detail, margin + 28f, top + 78f, paint(24f, Color.parseColor("#6E6886")))
         }
         y += poolRows.size * 112f + 14f
 
-        // 五星记录
+        // 攒抽快照
+        drawCard(c, margin, y, w - margin, y + 110f)
+        c.drawText("攒抽快照", margin + 28f, y + 40f, paint(30f, Color.parseColor("#241F3D"), true))
+        val resourceLine = "星琼 $jade  ·  专票 $pass  ·  通票 $std"
+        c.drawText(resourceLine, margin + 28f, y + 78f, paint(24f, Color.parseColor("#6E6886")))
+        val snapshotRight = "UP 可用 $upPulls 抽"
+        val pSnapRight = paint(26f, Color.parseColor("#6C5CE7"), true)
+        pSnapRight.textAlign = Paint.Align.RIGHT
+        c.drawText(snapshotRight, w - margin - 28f, y + 78f, pSnapRight)
+        c.drawText("角色池：$guaranteeText", margin + 28f, y + 104f, paint(22f, Color.parseColor("#8A849F")))
+        y += snapshotH
+
+        // 五星记录（带抽数档颜色条与「歪」印章）
         c.drawText("五星记录（最近 ${displayFive.size} 个）", margin, y + 36f, paint(34f, Color.parseColor("#241F3D"), true))
         y += listTitleH
         if (displayFive.isEmpty()) {
             c.drawText("暂无五星记录", margin + 8f, y + 30f, paint(26f, Color.parseColor("#8A849F")))
         } else {
-            displayFive.forEachIndexed { i, r ->
+            displayFive.forEachIndexed { i, g ->
                 val top = y + i * listRowH
-                drawCard(c, margin, top, w - margin, top + listRowH - 12f, Color.parseColor("#FFFFFF"))
-                c.drawCircle(margin + 34f, top + 28f, 10f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                    color = Color.parseColor("#F4B740")
-                })
-                val name = r.optString("name", "未知")
-                c.drawText(name, margin + 60f, top + 38f, paint(28f, Color.parseColor("#3A3357"), true))
-                val pity = pityById[r.optString("id")] ?: 0
-                val type = r.optInt("gachaType", 11)
-                val poolName = when (type) {
-                    11 -> "角色池"
-                    12 -> "光锥池"
-                    1 -> "常驻池"
-                    else -> "新手池"
+                drawCard(c, margin, top, w - margin, top + listRowH - 12f)
+                val barColor = when {
+                    g.pity < 60 -> Color.parseColor("#43A047")
+                    g.pity < 75 -> Color.parseColor("#F5B041")
+                    else -> Color.parseColor("#E53935")
                 }
-                val time = r.optString("time", "").take(16)
-                val info = "第 %d 抽  ·  %s  ·  %s".format(pity, poolName, time)
-                val pInfo = paint(22f, Color.parseColor("#8A849F"))
-                pInfo.textAlign = Paint.Align.RIGHT
-                c.drawText(info, w - margin - 24f, top + 38f, pInfo)
+                c.drawRoundRect(
+                    RectF(margin + 22f, top + 16f, margin + 28f, top + (listRowH - 12f) - 16f),
+                    3f, 3f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = barColor }
+                )
+                c.drawText(g.name, margin + 44f, top + 38f, paint(28f, Color.parseColor("#3A3357"), true))
+                val meta = buildString {
+                    append("第 ${g.pity} 抽")
+                    if (g.bannerVersion.isNotBlank()) append("  ·  ${g.bannerVersion}")
+                }
+                val pMeta = paint(22f, Color.parseColor("#8A849F"))
+                pMeta.textAlign = Paint.Align.RIGHT
+                c.drawText(meta, w - margin - 24f - if (g.isUp == false) 60f else 0f, top + 38f, pMeta)
+                if (g.isUp == false) {
+                    val cx = w - margin - 36f
+                    val cy = top + (listRowH - 12f) / 2f
+                    val red = Color.parseColor("#E53935")
+                    c.drawCircle(cx, cy, 18f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                        color = Color.argb(40, 229, 57, 53)
+                    })
+                    c.drawCircle(cx, cy, 18f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                        this.color = red
+                        style = Paint.Style.STROKE
+                        strokeWidth = 2f
+                    })
+                    val pSeal = paint(19f, red, true)
+                    pSeal.textAlign = Paint.Align.CENTER
+                    c.drawText("歪", cx, cy + 7f, pSeal)
+                }
             }
         }
 
@@ -204,7 +234,7 @@ object GachaShareImage {
         val footerY = height - 54f
         val pFooter = paint(22f, Color.parseColor("#9A94AC"))
         pFooter.textAlign = Paint.Align.CENTER
-        c.drawText("由 星铁打卡助手 生成 · UIGF 数据统计", w / 2f, footerY, pFooter)
+        c.drawText("由 星铁打卡助手 生成 · SRGF 数据统计", w / 2f, footerY, pFooter)
 
         return bmp
     }

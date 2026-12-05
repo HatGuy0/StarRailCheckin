@@ -1,5 +1,12 @@
 package com.mh.starrailcheckin.ui.profile
 
+import com.mh.starrailcheckin.ui.components.snack
+import com.mh.starrailcheckin.ui.theme.AppSymbols
+import com.mh.starrailcheckin.ui.theme.LocalAppDarkTheme
+import com.mh.starrailcheckin.ui.glass.GlassDialogBody
+import com.mh.starrailcheckin.ui.glass.GlassDialogPillButton
+import com.mh.starrailcheckin.ui.glass.GlassDialogButtonRow
+import com.mh.starrailcheckin.ui.glass.GlassDialog
 import android.graphics.Bitmap
 import com.mh.starrailcheckin.network.ApiHosts
 import com.mh.starrailcheckin.util.BitmapSampler
@@ -18,14 +25,14 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import top.yukonga.miuix.kmp.basic.verticalScrollBar
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Person
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -38,6 +45,7 @@ import androidx.compose.runtime.setValue
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.LifecycleOwner
+import com.mh.starrailcheckin.ui.adaptive.AdaptiveLayout
 import com.mh.starrailcheckin.ui.components.DialogButtonRow
 import com.mh.starrailcheckin.ui.components.DialogSingleButton
 import top.yukonga.miuix.kmp.overlay.OverlayDialog
@@ -61,6 +69,7 @@ import com.mh.starrailcheckin.network.UserInfo
 import com.mh.starrailcheckin.util.CheckinHelper
 import com.mh.starrailcheckin.util.CropHelper
 import com.mh.starrailcheckin.util.Prefs
+import com.mh.starrailcheckin.util.StaminaCache
 import com.mh.starrailcheckin.util.UiError
 import com.mh.starrailcheckin.util.UsageStatsHelper
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -70,15 +79,18 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
-import org.json.JSONObject
 import java.io.File
 import java.io.FileOutputStream
 import java.util.Locale
 import java.util.concurrent.TimeUnit
 import com.mh.starrailcheckin.ui.components.AppCard
+import com.mh.starrailcheckin.ui.glass.GlassLiquidButton
+import com.mh.starrailcheckin.ui.glass.glassSurfaceColor
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.InfiniteProgressIndicator
+import top.yukonga.miuix.kmp.basic.HorizontalDivider
 import top.yukonga.miuix.kmp.basic.Text
+import top.yukonga.miuix.kmp.preference.ArrowPreference
 import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
@@ -106,6 +118,9 @@ fun ProfileScreen(
     var statsRefreshing by remember { mutableStateOf(false) }
     var loading by remember { mutableStateOf(true) }
     var staminaLoading by remember { mutableStateOf(false) }
+    // 实时看板：每秒推进的“现在时刻”，以及页面是否在前台（后台不跑秒表，不白耗电）
+    val nowMsState = remember { mutableStateOf(System.currentTimeMillis()) }
+    var pageActive by remember { mutableStateOf(true) }
     var error by remember { mutableStateOf<String?>(null) }
 
     // 相册自定义头像（本地文件优先于米游社头像）
@@ -123,7 +138,7 @@ fun ProfileScreen(
             if (!path.isNullOrBlank() && File(path).exists()) {
                 Prefs.setCustomAvatarPath(context, path)
                 customPath = path
-                Toast.makeText(context, "头像已设置", Toast.LENGTH_SHORT).show()
+                snack(context, "头像已设置")
             }
         }
     }
@@ -158,65 +173,11 @@ fun ProfileScreen(
     }
 
     /** 读取本账号上次缓存，重进/切页时直接展示，不发起网络请求。 */
-    fun readStaminaCache(uid: String): MicaApi.StaminaInfo? {
-        if (uid.isBlank()) return null
-        val raw = Prefs.staminaCache(context)
-        if (raw.isBlank()) return null
-        val o = runCatching { JSONObject(raw) }.getOrNull() ?: return null
-        if (o.optString("uid") != uid) return null
-        val expArr = o.optJSONArray("expeditions")
-        val expeditions = (0 until (expArr?.length() ?: 0)).mapNotNull { i ->
-            val e = expArr?.optJSONObject(i) ?: return@mapNotNull null
-            MicaApi.ExpeditionInfo(
-                remainingTime = e.optLong("remainingTime", 0),
-                status = e.optString("status", ""),
-                name = e.optString("name", "")
-            )
-        }
-        return MicaApi.StaminaInfo(
-            current = o.optInt("current", 0),
-            max = o.optInt("max", 240),
-            recoverTimeSec = o.optLong("recover", 0),
-            expeditions = expeditions,
-            reserve = o.optInt("reserve", 0),
-            reserveMax = o.optInt("reserveMax", 2400),
-            trainScore = o.optInt("train", 0),
-            trainMax = o.optInt("trainMax", 500),
-            cocoonCnt = o.optInt("cocoon", 0),
-            cocoonLimit = o.optInt("cocoonLimit", 3),
-            rogueScore = o.optInt("rogue", 0),
-            rogueMax = o.optInt("rogueMax", 18000)
-        )
-    }
+    fun readStaminaCache(uid: String): MicaApi.StaminaInfo? =
+        StaminaCache.read(context, uid)
 
-    fun saveStaminaCache(uid: String, info: MicaApi.StaminaInfo) {
-        if (uid.isBlank()) return
-        val expArr = org.json.JSONArray()
-        info.expeditions.forEach { e ->
-            expArr.put(org.json.JSONObject()
-                .put("name", e.name)
-                .put("status", e.status)
-                .put("remainingTime", e.remainingTime))
-        }
-        val json = runCatching {
-            JSONObject()
-                .put("uid", uid)
-                .put("current", info.current)
-                .put("max", info.max)
-                .put("recover", info.recoverTimeSec)
-                .put("expeditions", expArr)
-                .put("reserve", info.reserve)
-                .put("reserveMax", info.reserveMax)
-                .put("train", info.trainScore)
-                .put("trainMax", info.trainMax)
-                .put("cocoon", info.cocoonCnt)
-                .put("cocoonLimit", info.cocoonLimit)
-                .put("rogue", info.rogueScore)
-                .put("rogueMax", info.rogueMax)
-                .toString()
-        }.getOrNull() ?: return
-        Prefs.setStaminaCache(context, json)
-    }
+    fun saveStaminaCache(uid: String, info: MicaApi.StaminaInfo) =
+        StaminaCache.write(context, uid, info)
 
     /** 只读本地资料：昵称/头像/UID 来自登录时写入的 Prefs，导入 Cookie 后不再刷新。 */
     fun loadLocalProfile() {
@@ -271,12 +232,23 @@ fun ProfileScreen(
                         stamina = it
                         staminaError = null
                         saveStaminaCache(uid, it)
+                        // 前台刷新成功也要占住 60min 节流：否则后台 Worker 会紧接着再打一次接口
+                        Prefs.setStaminaCacheRefreshAt(context, System.currentTimeMillis())
+                        nowMsState.value = System.currentTimeMillis()
                     }
                     .onFailure { e -> staminaError = staminaMessage(e) }
                 Prefs.setProfileRefreshAt(context, System.currentTimeMillis())
                 if (uid.isNotBlank()) Prefs.setProfileLastUid(context, uid)
             }
             staminaLoading = false
+        }
+    }
+
+    // 秒表：只在页面前台时每秒推进一次，退到后台自动停（回来时 ON_RESUME 立即补一次）
+    LaunchedEffect(pageActive) {
+        while (pageActive) {
+            delay(1000)
+            nowMsState.value = System.currentTimeMillis()
         }
     }
 
@@ -297,8 +269,14 @@ fun ProfileScreen(
         // 新 observer 添加时 Lifecycle 会立即补发一次 ON_RESUME，跳过它避免首屏重复加载
         var firstEvent = true
         val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME) {
-                if (firstEvent) firstEvent = false else reload++
+            when (event) {
+                Lifecycle.Event.ON_RESUME -> {
+                    pageActive = true
+                    nowMsState.value = System.currentTimeMillis()
+                    if (firstEvent) firstEvent = false else reload++
+                }
+                Lifecycle.Event.ON_PAUSE, Lifecycle.Event.ON_STOP -> pageActive = false
+                else -> Unit
             }
         }
         lifecycleOwner?.lifecycle?.addObserver(observer)
@@ -347,7 +325,7 @@ fun ProfileScreen(
     fun refreshStats() {
         if (statsRefreshing) return
         if (!Prefs.isLoggedIn(context)) {
-            Toast.makeText(context, "请先导入 Cookie 登录", Toast.LENGTH_SHORT).show()
+            snack(context, "请先导入 Cookie 登录")
             return
         }
         statsRefreshing = true
@@ -366,7 +344,7 @@ fun ProfileScreen(
                 stats = s
                 playDays = s.activeDays
             }.onFailure { e ->
-                Toast.makeText(context, "统计刷新失败：${UiError.message(e, "刷新失败")}", Toast.LENGTH_SHORT).show()
+                snack(context, "统计刷新失败：${UiError.message(e, "刷新失败")}")
             }
         }
     }
@@ -377,10 +355,16 @@ fun ProfileScreen(
     val uid = Prefs.uid(context).takeIf { it.isNotBlank() }
     val regionLabel = Prefs.server(context).takeIf { it.isNotBlank() }?.let { MicaApi.regionName(it) }
 
+    val pageScroll = rememberScrollState()
+
+    Box(modifier.fillMaxWidth()) {
     Column(
-        modifier = modifier
+        modifier = Modifier
             .fillMaxSize()
-            .verticalScroll(rememberScrollState())
+            .widthIn(max = AdaptiveLayout.FEED_MAX_WIDTH_DP.dp)
+            .align(Alignment.Center)
+            .verticalScroll(pageScroll)
+            .verticalScrollBar(pageScroll)
             .padding(16.dp)
             .padding(bottom = 88.dp)
     ) {
@@ -414,7 +398,7 @@ fun ProfileScreen(
                         )
                     } else {
                         Icon(
-                            imageVector = Icons.Default.Person,
+                            imageVector = AppSymbols.profile,
                             contentDescription = "头像",
                             tint = MiuixTheme.colorScheme.primary,
                             modifier = Modifier.size(40.dp)
@@ -472,10 +456,17 @@ fun ProfileScreen(
                         fontWeight = FontWeight.Bold
                     )
                     Spacer(modifier = Modifier.weight(1f))
+                    FreshnessLabel(
+                        fetchedAtMs = Prefs.staminaCacheRefreshAt(context),
+                        nowMsState = nowMsState,
+                        hasData = stamina != null
+                    )
+                    Spacer(modifier = Modifier.width(10.dp))
                     Text(
                         text = "刷新",
                         style = smallStyle(MiuixTheme.textStyles.body2, 13),
-                        color = MiuixTheme.colorScheme.primary,
+                        color = if (staminaLoading) MiuixTheme.colorScheme.onSurfaceSecondary
+                        else MiuixTheme.colorScheme.primary,
                         modifier = Modifier.clickable(enabled = !staminaLoading) { refreshStamina() }
                     )
                 }
@@ -488,7 +479,13 @@ fun ProfileScreen(
                         Spacer(modifier = Modifier.width(10.dp))
                         Text("正在刷新…", style = smallStyle(MiuixTheme.textStyles.body2, 13), color = MiuixTheme.colorScheme.onSurfaceSecondary)
                     }
-                    stamina != null -> stamina?.let { StaminaBody(it) }
+                    stamina != null -> stamina?.let {
+                        StaminaBody(
+                            stamina = it,
+                            fetchedAtMs = Prefs.staminaCacheRefreshAt(context),
+                            nowMsState = nowMsState
+                        )
+                    }
                     !staminaError.isNullOrBlank() -> Text(
                         text = staminaError ?: "",
                         style = smallStyle(MiuixTheme.textStyles.body2, 13),
@@ -536,7 +533,7 @@ fun ProfileScreen(
                 Spacer(Modifier.height(8.dp))
                 Text(
                     if (statsRefreshing) "刷新中…" else "（双击卡片可刷新）",
-                    fontSize = 11.sp,
+                    style = MiuixTheme.textStyles.footnote2,
                     color = MiuixTheme.colorScheme.onSurfaceSecondary,
                     modifier = Modifier.align(Alignment.End)
                 )
@@ -555,7 +552,12 @@ fun ProfileScreen(
                         color = MiuixTheme.colorScheme.error
                     )
                     Spacer(modifier = Modifier.height(10.dp))
-                    TextButton(text = "重新加载", onClick = { reload++ })
+                    GlassLiquidButton(
+                        onClick = { reload++ },
+                        surfaceColor = glassSurfaceColor()
+                    ) {
+                        Text("重新加载", color = MiuixTheme.colorScheme.onSurface)
+                    }
                 }
             }
         }
@@ -596,13 +598,14 @@ fun ProfileScreen(
 
     // 头像选择：相册裁剪 / 恢复默认（Miuix OverlayDialog）
     if (showAvatarDialog) {
-        OverlayDialog(
+        GlassDialog(
             show = true,
             title = "头像",
             onDismissRequest = { showAvatarDialog = false },
             content = {
-                TextButton(
+                GlassDialogPillButton(
                     text = "从相册选择并裁剪",
+                    primary = true,
                     onClick = {
                         showAvatarDialog = false
                         avatarPickerLauncher.launch(arrayOf("image/*"))
@@ -610,36 +613,33 @@ fun ProfileScreen(
                     modifier = Modifier.fillMaxWidth()
                 )
                 if (!customPath.isNullOrBlank()) {
-                    TextButton(
+                    GlassDialogPillButton(
                         text = "恢复默认头像",
                         onClick = {
                             Prefs.setCustomAvatarPath(context, null)
                             customPath = null
                             customBmp = null
                             showAvatarDialog = false
-                            Toast.makeText(context, "已恢复默认头像", Toast.LENGTH_SHORT).show()
+                            snack(context, "已恢复默认头像")
                         },
                         modifier = Modifier.fillMaxWidth()
                     )
                 }
-                DialogSingleButton(text = "取消", onClick = { showAvatarDialog = false }, primary = false)
+                Spacer(Modifier.height(8.dp))
+                GlassDialogPillButton(text = "取消", onClick = { showAvatarDialog = false }, modifier = Modifier.fillMaxWidth())
             }
         )
     }
 
     // 退出登录确认（Miuix OverlayDialog）
     if (showLogoutDialog) {
-        OverlayDialog(
+        GlassDialog(
             show = true,
             title = "退出登录",
             onDismissRequest = { showLogoutDialog = false },
             content = {
-                Text(
-                    text = "确定要清除本地 Cookie 与账号缓存并退出登录吗？",
-                    style = MiuixTheme.textStyles.body2,
-                    color = MiuixTheme.colorScheme.onSurfaceSecondary
-                )
-                DialogButtonRow(
+                GlassDialogBody(text = "确定要清除本地 Cookie 与账号缓存并退出登录吗？")
+                GlassDialogButtonRow(
                     confirmText = "退出",
                     onConfirm = {
                         Prefs.clearLogin(context)
@@ -654,21 +654,51 @@ fun ProfileScreen(
                         customPath = null
                         customBmp = null
                         showLogoutDialog = false
-                        Toast.makeText(context, "已退出登录", Toast.LENGTH_SHORT).show()
+                        snack(context, "已退出登录")
                     },
                     onDismiss = { showLogoutDialog = false }
                 )
             }
         )
     }
+    }
+}
+
+/**
+ * 数据时效标签：读 [nowMsState] 而不是读父组件的值，保证每秒推进只重组这一小段文本，
+ * 不带着整页（头像、统计卡、按钮组）一起重组。
+ */
+@Composable
+private fun FreshnessLabel(
+    fetchedAtMs: Long,
+    nowMsState: androidx.compose.runtime.State<Long>,
+    hasData: Boolean
+) {
+    val nowMs = nowMsState.value
+    val stale = hasData && LiveStatus.isStale(fetchedAtMs, nowMs)
+    Text(
+        text = LiveStatus.freshnessText(fetchedAtMs, nowMs),
+        style = smallStyle(MiuixTheme.textStyles.body2, 12),
+        color = if (stale) MiuixTheme.colorScheme.error
+        else MiuixTheme.colorScheme.onSurfaceSecondary
+    )
 }
 
 @Composable
-private fun StaminaBody(stamina: MicaApi.StaminaInfo) {
+private fun StaminaBody(
+    stamina: MicaApi.StaminaInfo,
+    fetchedAtMs: Long,
+    nowMsState: androidx.compose.runtime.State<Long>
+) {
+    val nowMs = nowMsState.value
     val primary = MiuixTheme.colorScheme.primary
     val labelColor = MiuixTheme.colorScheme.onSurface
     val subColor = MiuixTheme.colorScheme.onSurfaceSecondary
     val divider = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.08f)
+
+    // 不刷新接口也能走：用快照 + 抓取时间把体力和倒计时推算到此刻
+    val power = LiveStatus.power(stamina, fetchedAtMs, nowMs)
+    val reserveMax = stamina.reserveMax.takeIf { it > 0 } ?: 2400
 
     Row(
         modifier = Modifier
@@ -679,17 +709,28 @@ private fun StaminaBody(stamina: MicaApi.StaminaInfo) {
         Column(modifier = Modifier.weight(1f)) {
             ResourceLine(
                 iconRes = R.drawable.ic_trailblaze_power,
-                value = "${stamina.current}/${stamina.max}",
-                label = staminaEta(stamina.recoverTimeSec),
-                labelColor = if (stamina.recoverTimeSec <= 0) primary else subColor
+                value = "${power.current}/${power.max}",
+                label = if (power.isFull) "已回满" else "下一点 ${LiveStatus.countdown(power.nextPointInSec)}",
+                labelColor = if (power.isFull) primary else subColor
             )
-            Spacer(modifier = Modifier.height(16.dp))
+            Spacer(modifier = Modifier.height(6.dp))
+            MiniBar(power.current, power.max, primary)
+            Spacer(modifier = Modifier.height(6.dp))
+            Text(
+                text = if (power.isFull) "体力已满，消耗一点后继续恢复"
+                else "回满还需 ${LiveStatus.countdown(power.fullInSec)}",
+                style = MiuixTheme.textStyles.footnote2,
+                color = subColor
+            )
+            Spacer(modifier = Modifier.height(14.dp))
             ResourceLine(
                 iconRes = R.drawable.ic_reserve_power,
                 value = "${stamina.reserve}",
-                label = "后备开拓力",
+                label = "后备开拓力 / $reserveMax",
                 labelColor = subColor
             )
+            Spacer(modifier = Modifier.height(6.dp))
+            MiniBar(stamina.reserve, reserveMax, primary.copy(alpha = 0.75f))
         }
 
         Box(
@@ -715,27 +756,29 @@ private fun StaminaBody(stamina: MicaApi.StaminaInfo) {
 
     if (stamina.expeditions.isNotEmpty()) {
         Spacer(modifier = Modifier.height(12.dp))
-        Box(modifier = Modifier.fillMaxWidth().height(1.dp).background(divider))
+        HorizontalDivider(color = divider)
         Spacer(modifier = Modifier.height(10.dp))
         Text("派遣委托", style = smallStyle(MiuixTheme.textStyles.body1, 14), color = labelColor)
         Spacer(modifier = Modifier.height(6.dp))
         stamina.expeditions.forEachIndexed { i, exp ->
+            val remain = LiveStatus.expeditionRemainingSec(exp.remainingTime, fetchedAtMs, nowMs)
+            val done = remain <= 0
             Row(
                 modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
                     exp.name.ifBlank { "委托 ${i + 1}" },
-                    fontSize = 13.sp,
+                    style = MiuixTheme.textStyles.footnote1,
                     color = labelColor,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f)
                 )
                 Text(
-                    expeditionEta(exp.remainingTime),
-                    fontSize = 12.sp,
-                    color = subColor
+                    if (done) "已完成" else "剩余 ${LiveStatus.countdown(remain)}",
+                    style = MiuixTheme.textStyles.footnote1,
+                    color = if (done) primary else subColor
                 )
             }
         }
@@ -760,28 +803,6 @@ private fun MiniBar(current: Int, max: Int, color: Color) {
                 .clip(RoundedCornerShape(2.dp))
                 .background(color)
         )
-    }
-}
-
-/** 体力恢复倒计时文案。 */
-private fun staminaEta(sec: Long): String {
-    if (sec <= 0) return "已回满"
-    return "约 ${durationText(sec)}后恢复"
-}
-
-/** 派遣剩余时间文案。 */
-private fun expeditionEta(sec: Long): String {
-    if (sec <= 0) return "已完成"
-    return "剩余 ${durationText(sec)}"
-}
-
-private fun durationText(sec: Long): String {
-    val h = sec / 3600
-    val m = (sec % 3600) / 60
-    return when {
-        h > 0 -> "${h}时${m}分"
-        m > 0 -> "${m}分${sec % 60}秒"
-        else -> "${sec}秒"
     }
 }
 
@@ -865,47 +886,27 @@ private fun formatDuration(sec: Long): String {
 @Composable
 private fun ProfileStatCell(value: String, label: String, modifier: Modifier) {
     Column(modifier, horizontalAlignment = Alignment.CenterHorizontally) {
-        Text(value, fontWeight = FontWeight.Bold, fontSize = 20.sp, maxLines = 1)
+        Text(value, fontWeight = FontWeight.Bold, style = MiuixTheme.textStyles.title3, maxLines = 1)
         Spacer(modifier = Modifier.height(4.dp))
-        Text(label, fontSize = 12.sp, color = MiuixTheme.colorScheme.onSurfaceSecondary)
+        Text(label, style = MiuixTheme.textStyles.footnote1, color = MiuixTheme.colorScheme.onSurfaceSecondary)
     }
 }
 
 @Composable
 private fun ProfileMenuItem(iconRes: Int, title: String, subtitle: String, onClick: () -> Unit = {}) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(onClick = onClick)
-            .padding(horizontal = 16.dp, vertical = 13.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Image(
-            painter = painterResource(iconRes),
-            contentDescription = null,
-            modifier = Modifier.size(30.dp)
-        )
-
-        Spacer(modifier = Modifier.width(14.dp))
-
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = title,
-                style = smallStyle(MiuixTheme.textStyles.title3, 15)
+    // 官方 ArrowPreference：图标走 startAction，标题/副标题层级与官方箭头由组件决定
+    ArrowPreference(
+        title = title,
+        summary = subtitle,
+        startAction = {
+            Image(
+                painter = painterResource(iconRes),
+                contentDescription = null,
+                modifier = Modifier.size(30.dp)
             )
-            Text(
-                text = subtitle,
-                style = smallStyle(MiuixTheme.textStyles.footnote1, 12),
-                color = MiuixTheme.colorScheme.onSurfaceSecondary
-            )
-        }
-
-        Text(
-            text = ">",
-            style = smallStyle(MiuixTheme.textStyles.title1, 16),
-            color = MiuixTheme.colorScheme.onSurfaceSecondary
-        )
-    }
+        },
+        onClick = onClick
+    )
 }
 
 /** 我的页统一压缩字号：保留原 TextStyle 字重/颜色，仅缩小字号与行高。 */

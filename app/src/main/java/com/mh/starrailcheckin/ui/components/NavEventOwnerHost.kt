@@ -15,5 +15,6 @@ fun NavEventOwnerHost(content: @Composable () -> Unit) {
     val owner = rememberNavigationEventDispatcherOwner(enabled = true, parent = null)
     CompositionLocalProvider(LocalNavigationEventDispatcherOwner provides owner) {
         content()
+        AppSnackbarHost()
     }
 }

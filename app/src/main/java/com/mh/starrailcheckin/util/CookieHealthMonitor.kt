@@ -3,6 +3,9 @@ package com.mh.starrailcheckin.util
 import android.content.Context
 import com.mh.starrailcheckin.network.MicaApi
 import com.mh.starrailcheckin.network.MicaException
+import com.mh.starrailcheckin.push.PushDispatcher
+import com.mh.starrailcheckin.push.PushEvent
+import com.mh.starrailcheckin.push.PushPayload
 
 /** 当前账号的 Cookie 健康检查与自动续期。所有网络调用均为阻塞式。 */
 object CookieHealthMonitor {
@@ -221,7 +224,17 @@ object CookieHealthMonitor {
         val monitoringEnabled = Prefs.cookieHealthCheckEnabled(context) ||
             Prefs.cookieAutoRenewEnabled(context)
         val shouldNotify = monitoringEnabled && previous?.invalidNotified != true
-        if (shouldNotify) NotifyHelper.showCookieHealthNotification(context, notificationDetail)
+        if (shouldNotify) {
+            NotifyHelper.showCookieHealthNotification(context, notificationDetail)
+            PushDispatcher.dispatchAsync(
+                context,
+                PushPayload(
+                    event = PushEvent.COOKIE_HEALTH,
+                    title = "Cookie 失效提醒",
+                    body = notificationDetail
+                )
+            )
+        }
         Prefs.saveCookieHealthState(
             context,
             Prefs.CookieHealthState(

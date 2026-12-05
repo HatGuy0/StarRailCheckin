@@ -3,6 +3,9 @@ package com.mh.starrailcheckin.util
 import android.content.Context
 import com.mh.starrailcheckin.network.MicaApi
 import com.mh.starrailcheckin.network.SignResult
+import com.mh.starrailcheckin.push.PushDispatcher
+import com.mh.starrailcheckin.push.PushEvent
+import com.mh.starrailcheckin.push.PushPayload
 import java.util.Calendar
 
 /**
@@ -27,6 +30,14 @@ object SignHelper {
             result.success,
             accountLabel,
             result.message
+        )
+        PushDispatcher.dispatchAsync(
+            context,
+            PushPayload(
+                event = PushEvent.SIGN_RESULT,
+                title = "签到结果",
+                body = "[${accountLabel}] ${if (result.success) "成功" else "失败"}：${result.message}"
+            )
         )
         LogHelper.i("Sign", "签到结果 success=${result.success} msg=${result.message}")
         return result
@@ -91,6 +102,14 @@ object SignHelper {
             NotifyHelper.showSignResultNotification(
                 context, true, Prefs.nickname(context), "自动签到：${result.message}"
             )
+            PushDispatcher.dispatchAsync(
+                context,
+                PushPayload(
+                    event = PushEvent.SIGN_RESULT,
+                    title = "签到结果",
+                    body = "[${Prefs.nickname(context)}] 成功：${result.message}"
+                )
+            )
             LogHelper.i("Sign", "自动签到成功 msg=${result.message}")
             return
         }
@@ -102,6 +121,14 @@ object SignHelper {
             Prefs.setAutoSignNextRetryAt(context, 0L)
             NotifyHelper.showSignResultNotification(
                 context, false, Prefs.nickname(context), "自动签到：${result.message}"
+            )
+            PushDispatcher.dispatchAsync(
+                context,
+                PushPayload(
+                    event = PushEvent.SIGN_RESULT,
+                    title = "签到结果",
+                    body = "[${Prefs.nickname(context)}] 失败：${result.message}"
+                )
             )
             LogHelper.w("Sign", "自动签到最终失败（不可重试或已达上限 $MAX_RETRY）：${result.message}")
             return

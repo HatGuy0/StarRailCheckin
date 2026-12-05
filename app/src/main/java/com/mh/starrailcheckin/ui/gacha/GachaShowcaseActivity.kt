@@ -1,19 +1,18 @@
 package com.mh.starrailcheckin.ui.gacha
 
+import com.mh.starrailcheckin.ui.components.snack
 import android.content.Intent
-import android.graphics.Bitmap
 import android.os.Bundle
 import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
 import androidx.activity.compose.setContent
-import androidx.core.content.FileProvider
 import com.mh.starrailcheckin.ui.components.NavEventOwnerHost
 import com.mh.starrailcheckin.ui.profile.EnkaNameMap
 import com.mh.starrailcheckin.ui.theme.StarRailCheckinTheme
 import org.json.JSONArray
 import org.json.JSONObject
-import java.io.File
-import java.io.FileOutputStream
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import top.yukonga.miuix.kmp.basic.Scaffold
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.ui.graphics.Color
@@ -42,17 +41,19 @@ class GachaShowcaseActivity : AppCompatActivity() {
         val arr = try {
             JSONArray(raw)
         } catch (e: Exception) {
-            Toast.makeText(this, "抽卡记录数据已损坏，无法查看", Toast.LENGTH_SHORT).show()
+            snack(this, "抽卡记录数据已损坏，无法查看")
             finish()
             return
         }
-        val records = mutableListOf<JSONObject>()
-        for (i in 0 until arr.length()) arr.optJSONObject(i)?.let { records.add(it) }
+        val rawObjects = mutableListOf<JSONObject>()
+        for (i in 0 until arr.length()) arr.optJSONObject(i)?.let { rawObjects.add(it) }
         headerUid = intent.getStringExtra("uid").orEmpty()
         headerRegion = intent.getStringExtra("region").orEmpty()
 
         EnkaNameMap.load(applicationContext)
-        val stats = GachaStats(records)
+        // 卡池表三层结构：内置基线先可用，云端覆盖后台刷新
+        GachaBannerRepo.init(applicationContext)
+        val stats = GachaStats(GachaRecordParser.parseAll(rawObjects))
 
         setContent {
             NavEventOwnerHost {
@@ -74,32 +75,14 @@ class GachaShowcaseActivity : AppCompatActivity() {
         }
     }
 
-    /** 生成 1080 宽统计长图并调起系统分享（纯 Canvas 位图与 View 树解耦，口径同旧版）。 */
+    /** 生成 1080 宽统计长图并调起系统分享；逻辑委托 [GachaShareHelper]，与栈内展示页共用同一实现。 */
     private fun shareLongImage() {
-        Toast.makeText(this, "正在生成长图…", Toast.LENGTH_SHORT).show()
-        Thread {
-            try {
-                val bmp = GachaShareImage.create(recordsJson, headerUid, headerRegion)
-                val dir = File(getExternalFilesDir("exports"), "gacha").apply { mkdirs() }
-                val file = File(dir, "gacha_share_${System.currentTimeMillis()}.png")
-                FileOutputStream(file).use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
-                bmp.recycle()
-                runOnUiThread {
-                    val uri = FileProvider.getUriForFile(
-                        this, "$packageName.fileprovider", file
-                    )
-                    val send = Intent(Intent.ACTION_SEND).apply {
-                        type = "image/png"
-                        putExtra(Intent.EXTRA_STREAM, uri)
-                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                    }
-                    startActivity(Intent.createChooser(send, "分享抽卡统计长图"))
-                }
-            } catch (e: Exception) {
-                runOnUiThread {
-                    Toast.makeText(this, "生成长图失败：${e.message}", Toast.LENGTH_SHORT).show()
-                }
-            }
-        }.start()
+        GachaShareHelper.share(
+            context = this,
+            scope = CoroutineScope(Dispatchers.Main.immediate),
+            recordsJson = recordsJson,
+            uid = headerUid,
+            region = headerRegion
+        )
     }
 }

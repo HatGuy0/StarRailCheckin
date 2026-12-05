@@ -1,4 +1,6 @@
 package com.mh.starrailcheckin.ui.components
+import com.mh.starrailcheckin.ui.glass.GlassLiquidButton
+import com.mh.starrailcheckin.ui.glass.glassSurfaceColor
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -42,7 +44,7 @@ fun LoadingState(
         ) {
             InfiniteProgressIndicator(Modifier.size(20.dp))
             Spacer(Modifier.width(10.dp))
-            Text(text, fontSize = 13.sp, color = MiuixTheme.colorScheme.onSurfaceSecondary)
+            Text(text, style = MiuixTheme.textStyles.footnote1, color = MiuixTheme.colorScheme.onSurfaceSecondary)
         }
     }
 }
@@ -63,17 +65,22 @@ fun ErrorState(
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
             Text(
                 message,
-                fontSize = 13.sp,
+                style = MiuixTheme.textStyles.footnote1,
                 color = MiuixTheme.colorScheme.error,
                 textAlign = TextAlign.Center
             )
             if (!hint.isNullOrBlank()) {
                 Spacer(Modifier.height(10.dp))
-                Text(hint, fontSize = 12.sp, color = MiuixTheme.colorScheme.onSurfaceSecondary)
+                Text(hint, style = MiuixTheme.textStyles.footnote1, color = MiuixTheme.colorScheme.onSurfaceSecondary)
             }
             if (onRetry != null && !retryText.isNullOrBlank()) {
                 Spacer(Modifier.height(12.dp))
-                TextButton(text = retryText, onClick = onRetry)
+                GlassLiquidButton(
+                    onClick = onRetry,
+                    surfaceColor = glassSurfaceColor()
+                ) {
+                    Text(retryText, color = MiuixTheme.colorScheme.onSurface)
+                }
             }
         }
     }
@@ -91,7 +98,7 @@ fun EmptyState(
     ) {
         Text(
             text,
-            fontSize = 13.sp,
+            style = MiuixTheme.textStyles.footnote1,
             color = MiuixTheme.colorScheme.onSurfaceSecondary,
             textAlign = TextAlign.Center
         )

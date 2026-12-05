@@ -36,9 +36,11 @@ class KeepAliveService : Service() {
             } else {
                 startForeground(NOTIF_ID, notif)
             }
+            Prefs.setFgsLastState(this, "ok", "前台化成功")
             LogHelper.i("KeepAlive", "前台服务已前台化，后台启动Activity豁免生效")
         }.onFailure { e ->
             // startForeground 失败时服务会被系统杀死；记录日志便于排查"到点不弹窗"
+            Prefs.setFgsLastState(this, "error", e.message ?: e.javaClass.simpleName)
             LogHelper.e("KeepAlive", "startForeground 失败，后台启动Activity豁免将失效", e)
         }
         runCatching { Prefs.setLastFgsHeartbeatAt(this, System.currentTimeMillis()) }
@@ -112,9 +114,11 @@ class KeepAliveService : Service() {
                 val limited = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
                     t.javaClass.name == "android.app.ForegroundServiceStartNotAllowedException"
                 if (limited) {
+                    Prefs.setFgsLastState(context, "blocked", t.message ?: "后台启动前台服务被系统限制")
                     LogHelper.w("KeepAlive", "后台启动前台服务被系统限制，降级为通知兜底：${t.message}")
                     runCatching { NotifyHelper.showRemindNotification(context) }
                 } else {
+                    Prefs.setFgsLastState(context, "error", t.message ?: t.javaClass.simpleName)
                     LogHelper.e("KeepAlive", "启动前台服务失败", t)
                 }
             }

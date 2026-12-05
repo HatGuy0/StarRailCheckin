@@ -1,5 +1,8 @@
+@file:OptIn(top.yukonga.miuix.kmp.interfaces.ExperimentalScrollBarApi::class)
+
 package com.mh.starrailcheckin.ui.profile
 
+import com.mh.starrailcheckin.ui.components.snack
 import android.os.Bundle
 import android.widget.ImageView
 import android.widget.Toast
@@ -18,11 +21,14 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -30,8 +36,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -47,32 +55,38 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.mh.starrailcheckin.R
 import com.mh.starrailcheckin.ui.LightBaseActivity
+import com.mh.starrailcheckin.ui.adaptive.rememberIsExpanded
+import com.mh.starrailcheckin.ui.components.AsyncImageView
 import com.mh.starrailcheckin.ui.components.NavEventOwnerHost
 import com.mh.starrailcheckin.ui.theme.StarRailCheckinTheme
 import org.json.JSONObject
 import top.yukonga.miuix.kmp.basic.Scaffold
+import top.yukonga.miuix.kmp.basic.HorizontalDivider
 import top.yukonga.miuix.kmp.basic.Text
+import top.yukonga.miuix.kmp.basic.ScrollBarDefaults
+import top.yukonga.miuix.kmp.basic.verticalScrollBar
+import androidx.compose.foundation.lazy.rememberLazyListState
+import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 /**
  * 角色详情（立绘 / 属性面板 / 技能 / 光锥 / 遗器评分）。
- * 评分口径与 EnkaOverviewActivity 一致（RelicScorer，miao 规则）。
+ * 评分口径走 RelicScorer（miao 规则）。
  *
  * D-2：由 View/XML 迁移到 Compose；解析/聚合/评分保留为纯 Kotlin 派生模型，UI 只渲染。
  */
+// 深色星空底适配：卡片透明，文字用浅色；bgDeep 仅作头像/图标衬底。栈内页与壳共用同一组色值。
+internal val ShowcaseBgDeep = Color(0x331A1F2E)
+internal val ShowcaseTextWhite = Color(0xFFEDEBFA)
+internal val ShowcaseTextGray = Color(0xFFA39DBA)
+internal val ShowcaseTextLight = Color(0xFFA39DBA)
+internal val ShowcaseAccentGold = Color(0xFFF5B041)
+internal val ShowcaseAccentGreen = Color(0xFF2ECC71)
+internal val ShowcaseAccentRed = Color(0xFFE74C3C)
+internal val ShowcaseAccentBlue = Color(0xFF5DADE2)
+
 class EnkaShowcaseActivity : LightBaseActivity() {
 
-    private lateinit var rootJson: JSONObject
-    private var charList = mutableListOf<JSONObject>()
-
-    // 深色星空底适配：卡片透明，文字用浅色；bgDeep 仅作头像/图标衬底
-    private val bgDeep = Color(0xFFF0EDF7)
-    private val textWhite = Color(0xFFEDEBFA)
-    private val textGray = Color(0xFFA39DBA)
-    private val textLight = Color(0xFFA39DBA)
-    private val accentGold = Color(0xFFF5B041)
-    private val accentGreen = Color(0xFF2ECC71)
-    private val accentRed = Color(0xFFE74C3C)
-    private val accentBlue = Color(0xFF5DADE2)
+    private lateinit var envelope: EnkaEnvelope
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -81,27 +95,14 @@ class EnkaShowcaseActivity : LightBaseActivity() {
 
         val raw = intent.getStringExtra("raw_json").orEmpty()
         if (raw.isBlank()) { finish(); return }
-        rootJson = try {
+        val rootJson = try {
             JSONObject(raw)
         } catch (e: Exception) {
-            Toast.makeText(this, "角色面板数据已损坏，无法查看", Toast.LENGTH_SHORT).show(); finish(); return
+            snack(this, "角色面板数据已损坏，无法查看"); finish(); return
         }
 
         EnkaNameMap.load(applicationContext)
-
-        val detail = rootJson.optJSONObject("detailInfo")
-        val chars = detail?.optJSONArray("avatarDetailList")
-        if (chars != null && chars.length() > 0) {
-            for (i in 0 until chars.length()) chars.optJSONObject(i)?.let { charList.add(it) }
-        }
-
-        val playerInfo = run {
-            val nick = detail?.optString("nickname", "未知") ?: "未知"
-            val lvl = detail?.optInt("level", 0) ?: 0
-            val uid = rootJson.optString("uid", "")
-            "$nick  Lv.$lvl  UID:$uid"
-        }
-        val uid = rootJson.optString("uid", "")
+        envelope = parseEnkaEnvelope(rootJson)
 
         setContent {
             NavEventOwnerHost {
@@ -110,23 +111,16 @@ class EnkaShowcaseActivity : LightBaseActivity() {
                         containerColor = Color.Transparent,
                         contentWindowInsets = WindowInsets(0, 0, 0, 0)
                     ) {
-                        ShowcaseScreen(
-                            playerInfo = playerInfo,
-                            uid = uid,
-                            charList = charList,
-                            bgDeep = bgDeep,
-                            textWhite = textWhite,
-                            textGray = textGray,
-                            textLight = textLight,
-                            accentGold = accentGold,
-                            accentGreen = accentGreen,
-                            accentRed = accentRed,
-                            accentBlue = accentBlue,
-                            openOverview = {
-                                val intent = android.content.Intent(this@EnkaShowcaseActivity, EnkaOverviewActivity::class.java)
-                                intent.putExtra("raw_json", rootJson.toString())
-                                startActivity(intent)
-                            }
+                        EnkaShowcaseHost(
+                            envelope = envelope,
+                            bgDeep = ShowcaseBgDeep,
+                            textWhite = ShowcaseTextWhite,
+                            textGray = ShowcaseTextGray,
+                            textLight = ShowcaseTextLight,
+                            accentGold = ShowcaseAccentGold,
+                            accentGreen = ShowcaseAccentGreen,
+                            accentRed = ShowcaseAccentRed,
+                            accentBlue = ShowcaseAccentBlue
                         )
                     }
                 }
@@ -334,6 +328,366 @@ private fun buildSkills(c: JSONObject): List<SkillInfo> {
 
 // ---------------- Compose 渲染 ----------------
 
+/**
+ * D2 双栏宿主：Expanded 左角色列表 + 右角色详情，共享同一份解析结果；
+ * Compact / Medium 维持现有单栏 `ShowcaseScreen` 与 Activity 跳转。选中态提升到宿主，配置变更保留。
+ */
+@Composable
+internal fun EnkaShowcaseHost(
+    envelope: EnkaEnvelope,
+    bgDeep: Color,
+    textWhite: Color,
+    textGray: Color,
+    textLight: Color,
+    accentGold: Color,
+    accentGreen: Color,
+    accentRed: Color,
+    accentBlue: Color
+) {
+    val isExpanded = rememberIsExpanded()
+    var selectedIndex by rememberSaveable { mutableIntStateOf(0) }
+    val safeIndex = selectedIndex.coerceIn(0, (envelope.chars.size - 1).coerceAtLeast(0))
+
+    Box(modifier = Modifier.fillMaxSize()) {
+        Image(
+            painter = painterResource(R.drawable.enka_bg),
+            contentDescription = null,
+            modifier = Modifier.fillMaxSize(),
+            contentScale = ContentScale.Crop
+        )
+        Box(modifier = Modifier.fillMaxSize().background(Color(0x590A0D18)))
+
+        if (isExpanded) {
+            Row(Modifier.fillMaxSize()) {
+                ShowcaseListPane(
+                    envelope = envelope,
+                    selectedIndex = safeIndex,
+                    onSelect = { selectedIndex = it },
+                    bgDeep = bgDeep,
+                    textWhite = textWhite,
+                    textGray = textGray,
+                    accentGold = accentGold,
+                    accentRed = accentRed,
+                    modifier = Modifier.width(340.dp).fillMaxHeight()
+                )
+                Box(Modifier.weight(1f).fillMaxHeight()) {
+                    val detail = remember(safeIndex, envelope.chars) {
+                        envelope.chars.getOrNull(safeIndex)?.let { buildDetail(it) }
+                    }
+                    if (detail != null) {
+                        ShowcaseDetailPane(
+                            detail = detail,
+                            uid = envelope.uid,
+                            bgDeep = bgDeep,
+                            textWhite = textWhite,
+                            textGray = textGray,
+                            textLight = textLight,
+                            accentGold = accentGold,
+                            accentGreen = accentGreen,
+                            accentRed = accentRed,
+                            accentBlue = accentBlue,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    } else {
+                        Text(
+                            "该玩家未展示角色", style = MiuixTheme.textStyles.footnote1, color = textGray,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.fillMaxSize().padding(16.dp)
+                        )
+                    }
+                }
+            }
+        } else {
+            ShowcaseScreen(
+                playerInfo = envelope.playerInfo,
+                uid = envelope.uid,
+                charList = envelope.chars,
+                bgDeep = bgDeep,
+                textWhite = textWhite,
+                textGray = textGray,
+                textLight = textLight,
+                accentGold = accentGold,
+                accentGreen = accentGreen,
+                accentRed = accentRed,
+                accentBlue = accentBlue
+            )
+        }
+    }
+}
+
+/** 双栏左栏：玩家信息 + 总览入口 + 角色列表（竖排头像 + 等级 / 遗器均分）。 */
+@Composable
+private fun ShowcaseListPane(
+    envelope: EnkaEnvelope,
+    selectedIndex: Int,
+    onSelect: (Int) -> Unit,
+    bgDeep: Color,
+    textWhite: Color,
+    textGray: Color,
+    accentGold: Color,
+    accentRed: Color,
+    modifier: Modifier = Modifier
+) {
+    Column(
+        modifier = modifier
+            .statusBarsPadding()
+            .navigationBarsPadding()
+            .padding(12.dp)
+    ) {
+        Text(
+            text = envelope.playerInfo,
+            style = MiuixTheme.textStyles.body2,
+            fontWeight = FontWeight.Bold,
+            color = textWhite,
+            textAlign = TextAlign.Center,
+            modifier = Modifier.fillMaxWidth().padding(bottom = 10.dp)
+        )
+
+        Spacer(Modifier.height(4.dp))
+
+        val listState = rememberLazyListState()
+        LazyColumn(
+            state = listState,
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier
+                .fillMaxSize()
+                .verticalScrollBar(
+                    listState,
+                    colors = ScrollBarDefaults.scrollBarColors(
+                        thumbColor = Color.White.copy(alpha = 0.55f),
+                        trackColor = Color.White.copy(alpha = 0.12f)
+                    )
+                )
+        ) {
+            itemsIndexed(envelope.chars) { idx, c ->
+                val aid = c.optInt("avatarId", 0)
+                val name = c.optString("name", "").ifBlank { EnkaNameMap.charName(aid) }
+                val level = c.optInt("level", 0)
+                val summary = envelope.summaries.firstOrNull { it.aid == aid }
+                ShowcaseRow(
+                    aid = aid,
+                    name = name,
+                    level = level,
+                    avgScore = summary?.avgScore,
+                    grade = summary?.grade,
+                    selected = idx == selectedIndex,
+                    bgDeep = bgDeep,
+                    textWhite = textWhite,
+                    textGray = textGray,
+                    accentGold = accentGold,
+                    accentRed = accentRed,
+                    onClick = { onSelect(idx) }
+                )
+            }
+        }
+    }
+}
+
+/** 左栏单个角色行：头像 + 名字 / 等级 + 遗器均分评级。 */
+@Composable
+private fun ShowcaseRow(
+    aid: Int,
+    name: String,
+    level: Int,
+    avgScore: Double?,
+    grade: String?,
+    selected: Boolean,
+    bgDeep: Color,
+    textWhite: Color,
+    textGray: Color,
+    accentGold: Color,
+    accentRed: Color,
+    onClick: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .background(if (selected) Color(0x22FFFFFF) else Color.Transparent)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 10.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        AvatarThumb(
+            aid = aid,
+            selected = selected,
+            bgDeep = bgDeep,
+            accentGold = accentGold,
+            onClick = onClick
+        )
+        Spacer(Modifier.width(10.dp))
+        Column(Modifier.weight(1f)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    name, style = MiuixTheme.textStyles.body2, fontWeight = FontWeight.Bold, color = textWhite,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis
+                )
+                Text("  LV.$level", style = MiuixTheme.textStyles.footnote2, color = accentGold)
+            }
+            if (avgScore != null) {
+                Text("遗器 ${fmt1(avgScore)} · ${grade ?: "-"}", style = MiuixTheme.textStyles.footnote2, color = textGray)
+            }
+        }
+    }
+}
+
+/** 双栏右栏：选中角色详情（主卡立绘 + 属性面板 + 技能 + 光锥 / 评分 + 遗器网格）。 */
+@Composable
+private fun ShowcaseDetailPane(
+    detail: CharDetail,
+    uid: String,
+    bgDeep: Color,
+    textWhite: Color,
+    textGray: Color,
+    textLight: Color,
+    accentGold: Color,
+    accentGreen: Color,
+    accentRed: Color,
+    accentBlue: Color,
+    modifier: Modifier = Modifier
+) {
+    Column(
+        modifier = modifier
+            .verticalScroll(rememberScrollState())
+            .statusBarsPadding()
+            .padding(12.dp)
+    ) {
+        // 角色主卡：左右分栏——左半立绘、右半属性面板，并排不叠加
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(340.dp)
+                .clip(RoundedCornerShape(14.dp))
+        ) {
+            Box(Modifier.weight(1f).fillMaxHeight()) {
+                PortraitImage(aid = detail.aid, modifier = Modifier.fillMaxSize())
+                Text(
+                    text = "UID:$uid",
+                    color = Color.White,
+                    style = MiuixTheme.textStyles.body2,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.align(Alignment.BottomStart).padding(start = 12.dp, bottom = 12.dp)
+                )
+            }
+
+            Column(modifier = Modifier.weight(1f).padding(10.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        "LV.${detail.level}",
+                        style = MiuixTheme.textStyles.footnote1,
+                        fontWeight = FontWeight.Bold,
+                        color = Color.White,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(accentRed)
+                            .padding(horizontal = 8.dp, vertical = 2.dp)
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        detail.name, style = MiuixTheme.textStyles.title4, fontWeight = FontWeight.Bold, color = textWhite,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis
+                    )
+                }
+
+                Row(modifier = Modifier.padding(top = 6.dp, bottom = 10.dp)) {
+                    if (detail.element.isNotBlank()) {
+                        Text(detail.element, style = MiuixTheme.textStyles.footnote1, color = Color(0xFFF4D03F), modifier = Modifier.padding(end = 10.dp))
+                    }
+                    if (detail.path.isNotBlank()) {
+                        Text(detail.path, style = MiuixTheme.textStyles.footnote1, color = Color(0xFFAED6F1))
+                    }
+                }
+
+                detail.stats.forEach { row ->
+                    StatRowView(row = row, textWhite = textWhite, textGray = textGray, textLight = textLight, accentGreen = accentGreen)
+                }
+            }
+        }
+
+        // 技能栏
+        Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp)) {
+            detail.skills.forEach { skill ->
+                Column(
+                    modifier = Modifier.weight(1f),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    SkillIcon(icon = skill.icon, bgDeep = bgDeep)
+                    Text("${skill.level}", style = MiuixTheme.textStyles.body2, fontWeight = FontWeight.Bold, color = textWhite, modifier = Modifier.padding(top = 6.dp))
+                    Text(skill.typeText, style = MiuixTheme.textStyles.footnote2, color = textGray, maxLines = 1, modifier = Modifier.padding(top = 2.dp))
+                }
+            }
+        }
+
+        // 光锥 + 遗器评分横栏
+        Row(modifier = Modifier.fillMaxWidth().padding(top = 12.dp)) {
+            Row(
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(end = 6.dp)
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(Color.Transparent)
+                    .padding(12.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                LcImage(tid = detail.lc?.tid ?: 0, modifier = Modifier.size(52.dp).padding(end = 10.dp), bgDeep = bgDeep)
+                Column {
+                    Text(detail.lc?.name ?: "未装备光锥", style = MiuixTheme.textStyles.footnote1, fontWeight = FontWeight.Bold, color = accentGold)
+                    Text(
+                        if (detail.lc != null) "Lv.${detail.lc.level}  叠影${detail.lc.rank}阶" else "",
+                        style = MiuixTheme.textStyles.footnote2, color = textGray, modifier = Modifier.padding(top = 2.dp)
+                    )
+                }
+            }
+
+            Row(
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(start = 6.dp)
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(Color.Transparent)
+                    .padding(12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.Center
+            ) {
+                Column(modifier = Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text(fmt1(detail.totalScore), style = MiuixTheme.textStyles.title2, fontWeight = FontWeight.Bold, color = textWhite)
+                    Text("遗器评分", style = MiuixTheme.textStyles.footnote2, color = textGray, modifier = Modifier.padding(top = 2.dp))
+                }
+                Column(modifier = Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text(detail.grade, style = MiuixTheme.textStyles.title2, fontWeight = FontWeight.Bold, color = accentRed)
+                    Text("遗器评级", style = MiuixTheme.textStyles.footnote2, color = textGray, modifier = Modifier.padding(top = 2.dp))
+                }
+            }
+        }
+
+        // 遗器 2x3 网格
+        if (detail.relics.isEmpty()) {
+            Text(
+                "  该角色未穿戴遗器", style = MiuixTheme.textStyles.footnote1, color = textGray,
+                modifier = Modifier.fillMaxWidth().padding(top = 12.dp)
+            )
+        } else {
+            detail.relics.chunked(3).forEach { rowCells ->
+                Row(modifier = Modifier.fillMaxWidth().padding(top = 12.dp)) {
+                    rowCells.forEach { cell ->
+                        RelicCard(
+                            cell = cell,
+                            textWhite = textWhite,
+                            textGray = textGray,
+                            textLight = textLight,
+                            accentGold = accentGold,
+                            accentGreen = accentGreen,
+                            accentRed = accentRed,
+                            accentBlue = accentBlue,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
 @Composable
 private fun ShowcaseScreen(
     playerInfo: String,
@@ -346,8 +700,7 @@ private fun ShowcaseScreen(
     accentGold: Color,
     accentGreen: Color,
     accentRed: Color,
-    accentBlue: Color,
-    openOverview: () -> Unit
+    accentBlue: Color
 ) {
     var selectedIndex by remember { mutableStateOf(0) }
     val safeIndex = selectedIndex.coerceIn(0, (charList.size - 1).coerceAtLeast(0))
@@ -374,32 +727,17 @@ private fun ShowcaseScreen(
             // 玩家信息
             Text(
                 text = playerInfo,
-                fontSize = 15.sp,
+                style = MiuixTheme.textStyles.body2,
                 fontWeight = FontWeight.Bold,
                 color = textWhite,
                 textAlign = TextAlign.Center,
                 modifier = Modifier.fillMaxWidth().padding(bottom = 10.dp)
             )
 
-            // 全队总览入口
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(Color(0x22FFFFFF))
-                    .clickable(onClick = openOverview)
-                    .padding(vertical = 10.dp)
-                    .padding(bottom = 10.dp),
-                horizontalArrangement = Arrangement.Center
-            ) {
-                Text("📊 全队练度总览 / 遗器仓库", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = textWhite)
-            }
-
-            Spacer(Modifier.height(10.dp))
 
             if (detail == null) {
                 Text(
-                    "该玩家未展示角色", fontSize = 13.sp, color = textGray,
+                    "该玩家未展示角色", style = MiuixTheme.textStyles.footnote1, color = textGray,
                     textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth().padding(vertical = 16.dp)
                 )
                 return@Column
@@ -438,7 +776,7 @@ private fun ShowcaseScreen(
                     Text(
                         text = "UID:$uid",
                         color = Color.White,
-                        fontSize = 14.sp,
+                        style = MiuixTheme.textStyles.body2,
                         fontWeight = FontWeight.Bold,
                         modifier = Modifier.align(Alignment.BottomStart).padding(start = 12.dp, bottom = 12.dp)
                     )
@@ -453,7 +791,7 @@ private fun ShowcaseScreen(
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(
                             "LV.${detail.level}",
-                            fontSize = 12.sp,
+                            style = MiuixTheme.textStyles.footnote1,
                             fontWeight = FontWeight.Bold,
                             color = Color.White,
                             modifier = Modifier
@@ -463,17 +801,17 @@ private fun ShowcaseScreen(
                         )
                         Spacer(Modifier.width(8.dp))
                         Text(
-                            detail.name, fontSize = 18.sp, fontWeight = FontWeight.Bold, color = textWhite,
+                            detail.name, style = MiuixTheme.textStyles.title4, fontWeight = FontWeight.Bold, color = textWhite,
                             maxLines = 1, overflow = TextOverflow.Ellipsis
                         )
                     }
 
                     Row(modifier = Modifier.padding(top = 6.dp, bottom = 10.dp)) {
                         if (detail.element.isNotBlank()) {
-                            Text(detail.element, fontSize = 12.sp, color = Color(0xFFF4D03F), modifier = Modifier.padding(end = 10.dp))
+                            Text(detail.element, style = MiuixTheme.textStyles.footnote1, color = Color(0xFFF4D03F), modifier = Modifier.padding(end = 10.dp))
                         }
                         if (detail.path.isNotBlank()) {
-                            Text(detail.path, fontSize = 12.sp, color = Color(0xFFAED6F1))
+                            Text(detail.path, style = MiuixTheme.textStyles.footnote1, color = Color(0xFFAED6F1))
                         }
                     }
 
@@ -491,8 +829,8 @@ private fun ShowcaseScreen(
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
                         SkillIcon(icon = skill.icon, bgDeep = bgDeep)
-                        Text("${skill.level}", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = textWhite, modifier = Modifier.padding(top = 6.dp))
-                        Text(skill.typeText, fontSize = 11.sp, color = textGray, maxLines = 1, modifier = Modifier.padding(top = 2.dp))
+                        Text("${skill.level}", style = MiuixTheme.textStyles.body2, fontWeight = FontWeight.Bold, color = textWhite, modifier = Modifier.padding(top = 6.dp))
+                        Text(skill.typeText, style = MiuixTheme.textStyles.footnote2, color = textGray, maxLines = 1, modifier = Modifier.padding(top = 2.dp))
                     }
                 }
             }
@@ -511,10 +849,10 @@ private fun ShowcaseScreen(
                 ) {
                     LcImage(tid = detail.lc?.tid ?: 0, modifier = Modifier.size(52.dp).padding(end = 10.dp), bgDeep = bgDeep)
                     Column {
-                        Text(detail.lc?.name ?: "未装备光锥", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = accentGold)
+                        Text(detail.lc?.name ?: "未装备光锥", style = MiuixTheme.textStyles.footnote1, fontWeight = FontWeight.Bold, color = accentGold)
                         Text(
                             if (detail.lc != null) "Lv.${detail.lc.level}  叠影${detail.lc.rank}阶" else "",
-                            fontSize = 11.sp, color = textGray, modifier = Modifier.padding(top = 2.dp)
+                            style = MiuixTheme.textStyles.footnote2, color = textGray, modifier = Modifier.padding(top = 2.dp)
                         )
                     }
                 }
@@ -531,12 +869,12 @@ private fun ShowcaseScreen(
                     horizontalArrangement = Arrangement.Center
                 ) {
                     Column(modifier = Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
-                        Text(fmt1(detail.totalScore), fontSize = 26.sp, fontWeight = FontWeight.Bold, color = textWhite)
-                        Text("遗器评分", fontSize = 11.sp, color = textGray, modifier = Modifier.padding(top = 2.dp))
+                        Text(fmt1(detail.totalScore), style = MiuixTheme.textStyles.title2, fontWeight = FontWeight.Bold, color = textWhite)
+                        Text("遗器评分", style = MiuixTheme.textStyles.footnote2, color = textGray, modifier = Modifier.padding(top = 2.dp))
                     }
                     Column(modifier = Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
-                        Text(detail.grade, fontSize = 26.sp, fontWeight = FontWeight.Bold, color = accentRed)
-                        Text("遗器评级", fontSize = 11.sp, color = textGray, modifier = Modifier.padding(top = 2.dp))
+                        Text(detail.grade, style = MiuixTheme.textStyles.title2, fontWeight = FontWeight.Bold, color = accentRed)
+                        Text("遗器评级", style = MiuixTheme.textStyles.footnote2, color = textGray, modifier = Modifier.padding(top = 2.dp))
                     }
                 }
             }
@@ -544,7 +882,7 @@ private fun ShowcaseScreen(
             // 遗器 2x3 网格
             if (detail.relics.isEmpty()) {
                 Text(
-                    "  该角色未穿戴遗器", fontSize = 12.sp, color = textGray,
+                    "  该角色未穿戴遗器", style = MiuixTheme.textStyles.footnote1, color = textGray,
                     modifier = Modifier.fillMaxWidth().padding(top = 12.dp)
                 )
             } else {
@@ -569,7 +907,7 @@ private fun ShowcaseScreen(
 
             Text(
                 "数据来自 Mihomo（鳄梨）第三方服务 · 评分仅供参考",
-                fontSize = 11.sp, color = textGray, textAlign = TextAlign.Center,
+                style = MiuixTheme.textStyles.footnote2, color = textGray, textAlign = TextAlign.Center,
                 modifier = Modifier.fillMaxWidth().padding(top = 16.dp)
             )
         }
@@ -580,11 +918,9 @@ private fun ShowcaseScreen(
 private fun AvatarThumb(
     aid: Int, selected: Boolean, bgDeep: Color, accentGold: Color, onClick: () -> Unit
 ) {
-    AndroidView(
-        factory = { ctx ->
-            ImageView(ctx).apply { scaleType = ImageView.ScaleType.CENTER_CROP }
-        },
-        update = { iv -> EnkaImageLoader.loadAvatar(iv.context, aid, iv) },
+    AsyncImageView(
+        circle = true,
+        loader = { iv, onState -> EnkaImageLoader.loadAvatar(iv.context, aid, iv, onState) },
         modifier = Modifier
             .size(56.dp)
             .clip(CircleShape)
@@ -603,9 +939,9 @@ private fun StatRowView(row: ShowcaseStatRow, textWhite: Color, textGray: Color,
         modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Text(row.label, fontSize = 11.sp, color = textLight, modifier = Modifier.weight(1.5f))
+        Text(row.label, style = MiuixTheme.textStyles.footnote2, color = textLight, modifier = Modifier.weight(1.5f))
         Column(modifier = Modifier.weight(1f), horizontalAlignment = Alignment.End) {
-            Text(row.display, fontSize = 13.sp, fontWeight = FontWeight.Bold, color = textWhite, textAlign = TextAlign.End)
+            Text(row.display, style = MiuixTheme.textStyles.footnote1, fontWeight = FontWeight.Bold, color = textWhite, textAlign = TextAlign.End)
             Row(horizontalArrangement = Arrangement.End) {
                 if (row.baseText.isNotBlank()) {
                     Text(row.baseText, fontSize = 10.sp, color = textGray, textAlign = TextAlign.End, modifier = Modifier.padding(end = 6.dp))
@@ -637,23 +973,20 @@ private fun SkillIcon(icon: String, bgDeep: Color) {
 
 @Composable
 private fun PortraitImage(aid: Int, modifier: Modifier = Modifier) {
-    AndroidView(
-        factory = { ctx ->
-            ImageView(ctx).apply { scaleType = ImageView.ScaleType.CENTER_CROP }
-        },
-        update = { iv -> EnkaImageLoader.loadPortrait(iv.context, aid, iv) },
-        modifier = modifier
+    AsyncImageView(
+        modifier = modifier,
+        loader = { iv, onState -> EnkaImageLoader.loadPortrait(iv.context, aid, iv, onState) }
     )
 }
 
 @Composable
 private fun LcImage(tid: Int, modifier: Modifier = Modifier, bgDeep: Color) {
-    AndroidView(
-        factory = { ctx ->
-            ImageView(ctx).apply { scaleType = ImageView.ScaleType.CENTER_CROP }
-        },
-        update = { iv -> if (tid != 0) EnkaImageLoader.loadLightCone(iv.context, tid, iv) else iv.setImageBitmap(null) },
-        modifier = modifier.clip(RoundedCornerShape(10.dp)).background(bgDeep)
+    AsyncImageView(
+        modifier = modifier.clip(RoundedCornerShape(10.dp)).background(bgDeep),
+        loader = { iv, onState ->
+            if (tid != 0) EnkaImageLoader.loadLightCone(iv.context, tid, iv, onState)
+            else { iv.setImageBitmap(null); onState(ImageLoadState.Success) }
+        }
     )
 }
 
@@ -687,10 +1020,10 @@ private fun RelicCard(
                         .padding(horizontal = 4.dp, vertical = 1.dp)
                 )
                 Text(
-                    cell.mainLabel, fontSize = 11.sp, color = textLight,
+                    cell.mainLabel, style = MiuixTheme.textStyles.footnote2, color = textLight,
                     modifier = Modifier.weight(1f).padding(start = 6.dp)
                 )
-                Text(cell.mainValue, fontSize = 14.sp, fontWeight = FontWeight.Bold, color = textWhite, textAlign = TextAlign.End)
+                Text(cell.mainValue, style = MiuixTheme.textStyles.body2, fontWeight = FontWeight.Bold, color = textWhite, textAlign = TextAlign.End)
             }
 
             // 中部：图标 + 星级/歪次
@@ -707,18 +1040,15 @@ private fun RelicCard(
             // 评分行
             Text(
                 "${fmt1(cell.score)} - ${cell.grade}",
-                fontSize = 12.sp, fontWeight = FontWeight.Bold,
+                style = MiuixTheme.textStyles.footnote1, fontWeight = FontWeight.Bold,
                 color = gradeColor(cell.grade, accentGold, accentRed, accentBlue, accentGreen, textGray),
                 modifier = Modifier.padding(top = 6.dp)
             )
 
             // 分隔线
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(vertical = 6.dp)
-                    .background(Color(0x1FFFFFFF))
-                    .height(1.dp)
+            HorizontalDivider(
+                modifier = Modifier.padding(vertical = 6.dp),
+                color = Color(0x1FFFFFFF)
             )
 
             // 副词条
@@ -739,12 +1069,9 @@ private fun RelicCard(
 
 @Composable
 private fun RelicImage(setID: Int, type: Int, modifier: Modifier = Modifier) {
-    AndroidView(
-        factory = { ctx ->
-            ImageView(ctx).apply { scaleType = ImageView.ScaleType.CENTER_CROP }
-        },
-        update = { iv -> EnkaImageLoader.loadRelic(iv.context, setID, type, iv) },
-        modifier = modifier
+    AsyncImageView(
+        modifier = modifier,
+        loader = { iv, onState -> EnkaImageLoader.loadRelic(iv.context, setID, type, iv, onState) }
     )
 }
 

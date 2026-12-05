@@ -1,5 +1,210 @@
 # 更新日志
 
+## [2.31] — versionName: 2.31 — versionCode: 95 — 2026-12-05
+
+versionCode: 95
+versionName: 2.31
+
+### 新增
+- 引导流程 Compose 重做：欢迎、协议、权限申请、完成页与发光背景动效。
+- 抽卡统计页重做：卡池分类表格与图表、保底水位、小保底歪不歪、五星明细墙、攒抽规划；UIGF v4.0 / SRGF 数组导入导出与分享图。
+- AMOLED 纯黑深色开关。
+- 二级页预测式返回：侧滑跟手露出上一页，退场卡片缩放与圆角，设置中可关闭。
+- 宽屏双栏布局与侧边导航栏。
+- 多渠道推送：Telegram、Discord、SMTP、钉钉、企微、飞书、Bark、PushPlus、PushDeer、Server 酱、WxPusher、通用 Webhook；多目标、模板自定义、失败重发、历史记录导出。
+- 后台补推、调度计数、跳过 / 异常原因落盘、电量采样与状态面板。
+- Enka 橱窗、历史记录、历史对比、信封共享；遗器评分排行、词条诊断、伤害计算与配装长图。
+- 设备指纹诊断面板；离线角色 / 光锥 / 遗器映射规则数据打包。
+
+### 修复
+- 图片未填满容器、光锥卡面形态、新角色头像透明边距偏小。
+- 属性行加成与白值叠字遮挡；Enka 头像 / 图标 / 光锥缩略图白底方块。
+- 配装长图立绘压扁，补光锥、遗器与副词条明细。
+- 二级页深色背景跟随主题。
+- 通知权限缺失与旧机型引导页崩溃。
+- 时间格式按语言地区适配。
+- 更新包下载进度横跳、断点续传与版本号解析兼容。
+
+### 加固
+- R8 收紧 keep 规则，业务类 / 网络模型 / 工具类重命名；四大组件、Worker、Room、SMTP、Parcelable、OAID 通道保留窄规则。
+- 新增 `SecurityGuard` 轻量调试状态记录；新增 `scripts/harden-release.sh` 一键加固出包脚本。
+
+### 验收
+- `:app:compileDebugKotlin` 0 error；`:app:testDebugUnitTest` 通过。
+- Release 加固包 31,221,537 bytes，签名 SHA-256 `ff4689…eead5`。
+
+## [2.30] — versionName: 2.30 — versionCode: 94 — 2026-11-26
+
+versionCode: 94
+versionName: 2.30
+
+> 对外发布版：把 2.23–2.36 的内部迭代合并为 2.30 一次公开，发布说明见 Release。
+
+### 内容概览
+- 新增多渠道消息推送（12 通道、5 类事件、多目标、模板自定义、重发队列、历史记录导出）。
+- 新增打卡提醒 30 分钟未成功补推（同步发送、当天去重、离线入队）。
+- 新增后台量化面板（今日唤醒/成功、最近异常与跳过原因、提醒送达率）与后台电量采样。
+- 设置页分组 + 二级子页；宽屏双栏 + NavigationRail；Navigation3 全量重栈。
+- 修复引导页 API 26 崩溃、通知权限崩溃、补推丢失/判定过宽/缺长锁、时间格式语言适配。
+
+## [2.36] — versionName: 2.36 — versionCode: 93 — 2026-11-24
+
+versionCode: 93
+versionName: 2.36
+
+### 设置页二级子页化
+- **一级仅留入口**：设置主页改为 7 个分组入口卡片（账号与登录、登录态健康、打卡提醒、体力与派遣、界面与显示、后台与保活、关于与其他）+ 独立「更多」入口，每个入口配线性图标、标题摘要与右箭头。
+- **功能迁入二级子页**：各分组的开关、滑块、弹窗、对话框与启动器随组迁入对应二级子页（独立类型化路由 + 二级顶栏骨架）；各子页自持本地状态与 Prefs 读写，返回后重新进入从本地缓存/Flow 刷新。原有偏好键、业务逻辑与跨页跳转（多账号、关于）不变。
+
+### 验收
+- `compileDebugKotlin` 0 error；单测 17 例全过。
+- 云端 R8 混淆受内存限制不可用，本包为未混淆 D8 兜底签名包；正式混淆包需本地 `assembleRelease`。
+
+## [2.35] — versionName: 2.35 — versionCode: 92 — 2026-11-24
+
+versionCode: 92
+versionName: 2.35
+
+### 设置页分组重做
+- **分组归纳**：设置页由平铺条目改为按功能归纳的分组卡片，每组配线性图标与分组标题，共 7 组：账号与登录、登录态健康、打卡提醒、体力与派遣、界面与显示、后台与保活、关于与其他；「更多（设备指纹、数据与日志）」保留独立入口。
+- **条目归位**：登录态健康单列一组；常驻保活、权限管理迁入后台与保活；卡片背景、恢复默认背景、游玩时长目标滑块迁入界面与显示；测试弹窗归入打卡提醒。状态、对话框、启动器与偏好键均未改动，仅做布局归组。
+
+### 验收
+- `compileDebugKotlin` 0 error；单测 17 例全过。
+- 云端 R8 混淆受内存限制不可用，本包为未混淆 D8 兜底签名包；正式混淆包需本地 `assembleRelease`。
+
+## [2.34] — versionName: 2.34 — versionCode: 91 — 2026-11-24
+
+versionCode: 91
+versionName: 2.34
+
+### 无障碍 / 可观测补强
+- **无障碍走查**：可点击操作图标（底栏、返回、日历翻页、登录二维码、账号头像）均带 `contentDescription`；纯装饰与旁侧已有文字的图标显式置空；技能/星魂/奖励图标靠旁侧文字朗读。大字号截断需真机实测。
+- **后台跳过原因落盘**：分任务新增「最近跳过」记录（与异常原因分开，不影响正常/成功判定）；跨栈去重、缓存/节流未到期、当前离线等跳过分支落盘原因与时刻，状态面板直读「最近跳过：原因（时刻）」。
+- **后台量化统计采集**：新增跨日累计唤醒/成功计数（只增不减，供趋势/日均）；提醒链路按「到点触发 / 上屏（Activity+悬浮窗）/ 通知兜底送达 / 通知失败」分别计数，状态面板「提醒送达」项展示到点次数、上屏、通知兜底与送达率，无样本不占位。后台电量影响采样后置。
+
+### 验收
+- `compileDebugKotlin` 0 error；单测 17 例全过。
+
+## [2.33] — versionName: 2.33 — versionCode: 90 — 2026-11-24
+
+versionCode: 90
+versionName: 2.33
+
+### P1 后台节拍对齐与调度可观测
+- **便笺后台节拍对齐约 1h 刷新**：`StaminaWorker` WM 周期 15→60min，与签到/Cookie 对齐；`StaminaMonitor` 新增联网前置守卫——卡片缓存 60min 到期或提醒节流到期才取数，两者未到期不联网、不空打接口；提醒及时性仍由 Alarm 15min 兜底栈与联网恢复补跑保证。
+- **后台调度可观测补强**：分任务最近失败/受限原因落盘（面板直读「最近异常」）；新增今日触发/成功计数，状态面板展示「今日 N/M 次成功」；跨栈去重守卫通过即记一次触发，成功联网记一次成功，计数按日跨日重置。
+
+### 验收
+- `compileDebugKotlin` 0 error；单测 17 例全过。
+
+### 遗留（待条件具备再做）
+- 图片修复真机复核（光锥填满、图标撑变形、新角色头像偏小按 aid 核素材）。
+- 分享长图补 Fribbels 伤害评分 / stardb 排名本地数值（受数据源约束）。
+- 后台电量影响周期采样（电量快照+后台时长对照，依赖真机长期观测）。
+
+## [2.32] — versionName: 2.32 — versionCode: 89 — 2026-11-24
+
+versionCode: 89
+versionName: 2.32
+
+### P0 加固（诊断增强 + 保活观测，低风险先行）
+- **getFp 签发链路**：`bbs_device_id` 由每次随机改为与 `device_id` 同源持久化；`ext_fields` 补齐 brand/model/device/os/os_version 环境字段；诊断落盘新增环境摘要（platform/UA/标识版本），设备指纹面板新增「环境摘要」行，便于核对口径一致性。
+- **后台保活可观测**：前台服务启动结果落盘（ok=已前台化 / blocked=后台受限被拦 / error=其他异常，附原因与时刻）；后台状态面板「前台保活服务」叠加展示最近一次受限或异常原因。
+
+### 待真机诊断后再定（本轮未改现网签发实质）
+- UA_WEB（PC Chrome）与 platform=2（安卓）混搭口径；`qrDeviceFp` 的 md5 前 13 位兜底冒充有效 fp——需先回收诊断面板 code/msg/env 与真机抓包对照。
+
+### 验收
+- `compileDebugKotlin` 0 error；单测 17 例全过。
+
+## [2.31] — versionName: 2.31 — versionCode: 88 — 2026-11-24
+
+versionCode: 88
+versionName: 2.31
+
+### 修复（图片尺寸链路，根因修复）
+- **图片未填满容器**：`AsyncImageView` 此前把外框尺寸 modifier 留在外层 Box，内部 `AndroidView` 未透传、ImageView 走 wrap_content，导致图片缩在框内左上角不撑满（光锥/头像/遗器/封面等通用组件受影响）。已将 modifier 透传至 `AndroidView` 并设 `MATCH_PARENT`，图片按外框填满。
+- **详情页光锥卡片**：框尺寸对齐旧版 78×100dp、CENTER_CROP 填满裁切；素材沿用 `icon/light_cone` 方卡。
+
+### 验收
+- `compileDebugKotlin` 0 error；单测全过。
+
+## [2.30] — versionName: 2.30 — versionCode: 87 — 2026-11-24
+
+versionCode: 87
+versionName: 2.30
+
+### 修复（对照 11-22 旧版截图校准光锥形态）
+- **详情页光锥回退旧版方卡**：2.29 误用竖版 portrait 立绘、FIT_CENTER 在竖框内留白，与旧版斜角方卡不符；改回 `icon/light_cone` 方形卡面素材，图框 88×112dp、CENTER_CROP 填满裁切，对齐旧版大卡面观感并略放大。
+
+### 验收
+- `compileDebugKotlin` 0 error；单测全过。
+
+## [2.29] — versionName: 2.29 — versionCode: 86 — 2026-11-24
+
+versionCode: 86
+versionName: 2.29
+
+### 修复（2.28 真机复核未生效，重新定位根因）
+- **详情页光锥大图**：此前详情卡片误用 128 方形小 icon，故图面偏小；改为加载 `light_cone_portrait` 竖版立绘大图，图框按竖版比例放大到 124×172dp，FIT_CENTER 完整显示。
+- **真珠头像缩小**：根因是本地 `avatar/1503.webp` 为全库唯一 128 低清图（其余均 256），且背景不透明、按透明裁边无效；已用 mar7th 256 高清满幅素材替换。
+
+### 遗留待复核
+- 其余网络新角色头像若仍偏小，需结合对应 aid 核对素材；长图新区块出图比例待真机。
+- getFp 真签发加固待诊断数据回收后定；KeepAlive 后台 startForeground 受限待后续复核。
+
+### 验收
+- `compileDebugKotlin` 0 error；单测全过。
+
+## [2.28] — versionName: 2.28 — versionCode: 85 — 2026-11-23
+
+versionCode: 85
+versionName: 2.28
+
+### 修复
+- **角色详情光锥卡片**：光锥图框放大（112×132dp）并改为 FIT_CENTER 完整显示卡面，不再被 CENTER_CROP 裁切两侧；卡片图文垂直居中，填补右侧空白。
+- **Enka 头像缩小**：头像解码后自动裁除四周透明边距并居中放回正方形画布，修复网络新角色头像（如真珠）在圆框内主体偏小、四周留白的问题；内置已裁素材不受影响。
+
+### 遗留待复核
+- 个别头像 / 光锥素材透明边残留、长图新区块出图比例，需真机生成核对。
+- getFp 真签发加固待诊断数据回收后定；KeepAlive 后台 startForeground 受限待后续复核。
+
+### 验收
+- `compileDebugKotlin` 0 error；单测全过。
+
+## [2.27] — versionName: 2.27 — versionCode: 84 — 2026-11-23
+
+versionCode: 84
+versionName: 2.27
+
+### 修复
+- **设备指纹诊断**：「更多」页新增设备指纹诊断面板，展示生效 id/fp、来源（手动绑定 / getFp 签发 / 未签发兜底）、长度、UUID 版本与最近一次 getFp 返回码 / 消息 / 时间，支持复制完整 `id:fp`；getFp 成功失败与网络异常均落盘诊断记录。
+- **后台便笺刷新**：拆分后台卡片刷新与提醒链路——后台取数成功即按独立 60 分钟节流回写开拓力缓存（含派遣 / 训练 / 花萼 / 残响字段），不再被体力提醒开关门控；提醒 evaluate 仍受提醒开关与提醒节流控制。
+- **角色详情面板**：属性行加高、右列放宽、加成字号收紧，修复绿色加成与白值叠字遮挡；光锥缩略图放大填充左侧空间；头部容器同步加高。
+- **Enka 橱窗**：头像 / 技能图标 / 光锥缩略图衬底由浅白紫改为深色半透明，消除白底方块。
+- **配装分享长图**：立绘按原图比例适配不再压扁；补光锥位图、遗器位图与前两条副词条明细；新增 scoremyrelic 全球遗器排名区块。
+
+### 遗留待复核
+- 个别角色头像主体缩小疑为素材自带边距 / 网络图占位，需真机结合对应 aid 复核。
+- getFp 真签发加固（UA 环境一致性、id/fp 同源长期固定）待诊断数据回收后定。
+- KeepAlive dataSync 后台 startForeground 受限属保活层，待后续复核。
+
+### 验收
+- `compileDebugKotlin` 0 error 0 warning；单测 17 例全过。
+
+## [2.23] — versionName: 2.23 — versionCode: 80 — 2026-11-23
+
+versionCode: 80
+versionName: 2.23
+
+### 优化与重构（Navigation3 重栈收尾）
+- 清理 MainActivity 内 `currentScreen` 死状态：移除引导页 4 分支状态、配套 `BackHandler` 与设 4 的 `LaunchedEffect`，解包 `when(currentScreen)` 单层包裹；引导流仍由独立壳 Welcome→Guide→Agreement→SetupDone 承担。
+- 完成已迁二级页薄转发壳去留评估：15 个已迁壳均为 setContent 包 Theme/Scaffold 调 internal Screen 的薄转发，ActivityResult 契约均注册在 Screen Composable 体内，无外部深链 / 通知 / Receiver 引用；壳移除列入后续择机清理，本轮不删（Policy 壳待引导壳解耦后处理）。
+
+### 验收
+- `compileDebugKotlin` 0 error 0 warning；单测 17 例全过；Release 签名包构建成功。
+
 ## [2.22] — versionName: 2.22 — versionCode: 79 — 2026-11-22
 
 versionCode: 79

@@ -1,8 +1,7 @@
 package com.mh.starrailcheckin.ui.home
 
 import android.content.Context
-import android.content.Intent
-import android.widget.ImageView
+import com.mh.starrailcheckin.ui.navigation.AppRoute
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -26,7 +25,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.viewinterop.AndroidView
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -37,7 +35,9 @@ import java.util.Date
 import java.util.Locale
 import com.mh.starrailcheckin.network.HttpClientProvider
 import com.mh.starrailcheckin.ui.components.AppCard
+import com.mh.starrailcheckin.ui.components.AsyncImageView
 import com.mh.starrailcheckin.ui.profile.EnkaImageLoader
+import com.mh.starrailcheckin.ui.profile.ImageLoadState
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
@@ -59,7 +59,7 @@ private data class NewsItem(
  * 先渲染本地缓存，联网刷新；封面复用 EnkaImageLoader 缓存链路；点击进入资讯详情页。
  */
 @Composable
-fun AnnounceCard() {
+fun AnnounceCard(onNavigate: (AppRoute) -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var tabType by remember { mutableIntStateOf(1) }
@@ -152,7 +152,7 @@ fun AnnounceCard() {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clickable { openDetail(context, item) }
+                            .clickable { openDetail(onNavigate, item) }
                             .padding(vertical = 8.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
@@ -185,31 +185,24 @@ fun AnnounceCard() {
     }
 }
 
-/** 资讯封面：复用 EnkaImageLoader 内存/磁盘缓存与网络下载。 */
+/** 资讯封面：复用 EnkaImageLoader 内存/磁盘缓存与网络下载，失败可重试。 */
 @Composable
 private fun NewsCoverImage(url: String, modifier: Modifier) {
     val context = LocalContext.current
-    AndroidView(
-        factory = { ctx ->
-            ImageView(ctx).apply {
-                scaleType = ImageView.ScaleType.CENTER_CROP
-                clipToOutline = true
+    AsyncImageView(
+        modifier = modifier,
+        loader = { iv, onState ->
+            if (url.isBlank()) {
+                iv.setImageBitmap(null); onState(ImageLoadState.Success)
+            } else {
+                EnkaImageLoader.loadUrl(context, url, iv, 512, quality = 90, onState = onState)
             }
-        },
-        update = { iv -> EnkaImageLoader.loadUrl(context, url, iv, 512, quality = 90) },
-        modifier = modifier
+        }
     )
 }
 
-private fun openDetail(ctx: Context, item: NewsItem) {
-    runCatching {
-        val intent = Intent(ctx, AnnounceDetailActivity::class.java).apply {
-            putExtra("n_post_id", item.postId)
-            putExtra("n_title", item.subject)
-            putExtra("n_cover", item.cover)
-        }
-        ctx.startActivity(intent)
-    }
+private fun openDetail(onNavigate: (AppRoute) -> Unit, item: NewsItem) {
+    onNavigate(AppRoute.AnnounceDetail(item.postId, item.subject, item.cover))
 }
 
 private fun parseNewsList(body: String): List<NewsItem>? {

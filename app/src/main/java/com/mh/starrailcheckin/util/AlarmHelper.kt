@@ -27,6 +27,8 @@ object AlarmHelper {
     const val GAME_OPEN_CHECK_DELAY_MS = 20 * 60_000L
     /** 到点弹窗后的一次性兜底重试（弹窗被系统拦截/进程被回收时二次触发） */
     const val ACTION_RETRY = "com.mh.starrailcheckin.ALARM_RETRY"
+    /** 打卡提醒补推：弹窗上屏 30 分钟后复查今日是否已打卡，未成功则转发提醒 */
+    const val ACTION_CHECKIN_REMIND = "com.mh.starrailcheckin.CHECKIN_REMIND"
     /** 周期兜底：驱动签到 / 便笺 / Cookie 联网检查（WorkManager 被杀后的闹钟双栈） */
     const val ACTION_PERIODIC_TASKS = "com.mh.starrailcheckin.PERIODIC_TASKS"
     /** 凌晨基准固化：3:50 / 3:55 / 3:59 三次后台刷新游玩天数作为今日基准 */
@@ -35,6 +37,9 @@ object AlarmHelper {
     private const val REQUEST_SNOOZE = 0x5A11
     private const val REQUEST_GAME_OPEN_CHECK = 0x5C10
     private const val REQUEST_RETRY = 0x5A12
+    private const val REQUEST_CODE_CHECKIN_REMIND = 0x5C30
+    /** 打卡提醒补推复查延迟：弹窗上屏后 30 分钟。 */
+    const val CHECKIN_REMIND_DELAY_MS = 30 * 60_000L
     private const val REQUEST_PERIODIC_TASKS = 0x5C21
     private const val REQUEST_BASELINE_REFRESH = 0x5C22
     /** 多时段每日闹钟 requestCode 基址（与主/贪睡 code 错开，每个时段占一个 code） */
@@ -42,8 +47,8 @@ object AlarmHelper {
     /** 提醒前 1 分钟的游玩天数预热闹钟 requestCode 基址 */
     private const val PRE_BASE = 0x5B20
     private const val MULTI_MAX = 10
-    /** 周期任务兜底闹钟间隔（保持 15min 精确兜底；WM 栈已按任务差异化，闹钟栈不降频以保证不漏跑） */
-    private val PERIODIC_TASKS_INTERVAL_MS = 15 * 60_000L
+    /** 周期任务兜底闹钟间隔（与 WM 签到/便笺/Cookie 60min 节拍对齐；仅作 WM 被杀后的系统托管兜底） */
+    private val PERIODIC_TASKS_INTERVAL_MS = 60 * 60_000L
 
     /** 弹窗「N 分钟后提醒我」：注册一次性延时闹钟 */
     fun scheduleSnooze(context: Context, minutes: Int) {
@@ -84,6 +89,28 @@ object AlarmHelper {
             }
             LogHelper.i("Alarm", "已注册 ${delayMs / 1000}s 后的兜底重试")
         }.onFailure { LogHelper.e("Alarm", "兜底重试注册失败", it) }
+    }
+
+    /**
+     * 打卡提醒补推复查：弹窗上屏后 30 分钟一次性触发，到点由复查执行器判断今日是否已打卡，
+     * 未成功才转发提醒。同 requestCode 重复注册仅覆盖时间，不叠加多个闹钟。
+     */
+    fun scheduleCheckinRemind(context: Context, delayMs: Long = CHECKIN_REMIND_DELAY_MS) {
+        val am = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+        val triggerAt = System.currentTimeMillis() + delayMs
+        val pi = PendingIntent.getBroadcast(
+            context, REQUEST_CODE_CHECKIN_REMIND,
+            Intent(context, AlarmReceiver::class.java).setAction(ACTION_CHECKIN_REMIND),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        runCatching {
+            if (Build.VERSION.SDK_INT >= 31 && am.canScheduleExactAlarms()) {
+                am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAt, pi)
+            } else {
+                am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAt, pi)
+            }
+            LogHelper.i("Alarm", "已注册 ${delayMs / 1000}s 后的打卡提醒复查")
+        }.onFailure { LogHelper.e("Alarm", "打卡提醒复查注册失败", it) }
     }
 
     /**

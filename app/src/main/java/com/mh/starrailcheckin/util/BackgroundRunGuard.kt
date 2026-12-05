@@ -29,9 +29,13 @@ object BackgroundRunGuard {
         val last = Prefs.lastBackgroundRunAt(context, task)
         if (last > 0L && now - last < WINDOW_MS) {
             LogHelper.i("Guard", "$task 跨栈去重：${(now - last) / 1000}s 内另一栈已执行，跳过本轮")
+            Prefs.setTaskSkip(context, task, "跨栈去重：另一栈 ${(now - last) / 1000}s 前已执行")
             return false
         }
         Prefs.setBackgroundRunAt(context, task, now)
+        Prefs.incTaskRun(context, task)
+        // 顺带记录一次电量样本，供状态面板评估后台耗电；读取失败不阻断任务
+        BatteryHelper.sample(context)
         return true
     }
 }

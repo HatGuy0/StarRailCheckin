@@ -44,14 +44,22 @@ object CharacterShareImage {
         "break_dmg" to "击破"
     )
 
-    internal fun create(d: DetailUi, portrait: Bitmap?, opts: ShareOpts): Bitmap {
+    internal fun create(
+        d: DetailUi,
+        portrait: Bitmap?,
+        lcBitmap: Bitmap?,
+        relicBitmaps: List<Bitmap?>,
+        rank: RelicLeaderboard.Result?,
+        opts: ShareOpts
+    ): Bitmap {
         // ===== 先按显示项估算高度 =====
         var height = 360f                    // 头部
         if (opts.showStats) height += 300f   // 面板网格
         if (d.lc != null) height += 150f     // 光锥
         if (opts.showRelics && d.relics.isNotEmpty()) {
-            height += 90f + (d.relics.size / 3 + d.relics.size % 3) * 132f
+            height += 90f + (d.relics.size / 3 + d.relics.size % 3) * 150f
         }
+        if (rank != null && rank.myRank > 0) height += 96f  // 全球排名
         if (opts.caption.isNotBlank()) height += 90f
         height += 130f                       // 页脚
 
@@ -77,12 +85,21 @@ object CharacterShareImage {
 
         var y = 82f
 
-        // ===== 头部：立绘 + 标题 =====
+        // ===== 头部：立绘 + 标题（按原图宽高比 fit，避免横向压扁） =====
         portrait?.let { p ->
-            val headH = 300f
+            val boxW = W * 0.62f
+            val boxH = 300f
             val src = Rect(0, 0, p.width, p.height)
-            val dst = RectF(0f, 40f, W * 0.62f, 40f + headH)
-            c.drawBitmap(p, src, dst, null)
+            val ratio = p.width.toFloat() / p.height.toFloat().coerceAtLeast(1f)
+            var dw = boxW
+            var dh = dw / ratio
+            if (dh > boxH) {
+                dh = boxH
+                dw = dh * ratio
+            }
+            val dx = 0f
+            val dy = 40f + (boxH - dh) / 2f
+            c.drawBitmap(p, src, RectF(dx, dy, dx + dw, dy + dh), null)
         }
 
         // 标题（右上）
@@ -139,7 +156,15 @@ object CharacterShareImage {
         // ===== 光锥 =====
         d.lc?.let { lc ->
             drawCard(c, MARGIN, y, W - MARGIN, y + 120f)
-            c.drawText(lc.name, MARGIN + 28f, y + 46f, paint(30f, Color.parseColor("#241F3D"), true))
+            val lcTextX = if (lcBitmap != null) MARGIN + 110f else MARGIN + 28f
+            lcBitmap?.let { b ->
+                val iw = 76f
+                val ih = 76f
+                val ix = MARGIN + 20f
+                val iy = y + 22f
+                c.drawBitmap(b, Rect(0, 0, b.width, b.height), RectF(ix, iy, ix + iw, iy + ih), null)
+            }
+            c.drawText(lc.name, lcTextX, y + 46f, paint(30f, Color.parseColor("#241F3D"), true))
             val lcMeta = "S${lc.superimpose}  ·  Lv.${lc.level}"
             val pRight = paint(24f, Color.parseColor("#8A849F"))
             pRight.textAlign = Paint.Align.RIGHT
@@ -150,7 +175,7 @@ object CharacterShareImage {
                 "防御 ${lc.def}".takeIf { lc.def.isNotBlank() }
             ).joinToString("  ·  ")
             if (lcStats.isNotBlank()) {
-                c.drawText(lcStats, MARGIN + 28f, y + 86f, paint(24f, Color.parseColor("#6E6886")))
+                c.drawText(lcStats, lcTextX, y + 86f, paint(24f, Color.parseColor("#6E6886")))
             }
             y += 150f
         }
@@ -167,17 +192,29 @@ object CharacterShareImage {
             y += 24f
             val gap = 18f
             val cardW = (W - MARGIN * 2 - gap * 2) / 3f
-            val cardH = 118f
+            val cardH = 150f
             d.relics.sortedBy { it.type }.forEachIndexed { i, r ->
                 val col = i % 3
                 val row = i / 3
                 val left = MARGIN + col * (cardW + gap)
                 val top = y + row * (cardH + gap)
                 drawCard(c, left, top, left + cardW, top + cardH)
+                val relicBmp = relicBitmaps.getOrNull(i)
+                relicBmp?.let { b ->
+                    val iw = 48f
+                    val ih = 48f
+                    c.drawBitmap(b, Rect(0, 0, b.width, b.height), RectF(left + 16f, top + 18f, left + 16f + iw, top + 18f + ih), null)
+                }
+                val textX = left + (if (relicBmp != null) 76f else 18f)
                 val relicName = r.setName.ifBlank { EnkaNameMap.relicTypeName(r.type) }
-                c.drawText(relicName, left + 20f, top + 34f, paint(23f, Color.parseColor("#3A3357"), true))
+                c.drawText(relicName, textX, top + 32f, paint(21f, Color.parseColor("#3A3357"), true))
                 val scoreLine = "%.1f分 ${r.grade}".format(Locale.US, r.score)
-                c.drawText(scoreLine, left + 20f, top + 68f, paint(24f, gradeColor(r.grade), true))
+                c.drawText(scoreLine, textX, top + 58f, paint(22f, gradeColor(r.grade), true))
+                // 副词条明细（前 2 条）
+                r.subs.take(2).forEachIndexed { si, sub ->
+                    val subText = "${sub.prop.name} ${sub.prop.text}"
+                    c.drawText(subText, left + 18f, top + 92f + si * 24f, paint(19f, Color.parseColor("#6E6886")))
+                }
                 val subLine = buildString {
                     if (r.failCount > 0) append("歪${r.failCount}")
                     if (r.effectiveCount > 0) {
@@ -186,10 +223,28 @@ object CharacterShareImage {
                     }
                 }
                 if (subLine.isNotBlank()) {
-                    c.drawText(subLine, left + 20f, top + 96f, paint(20f, Color.parseColor("#8A849F")))
+                    c.drawText(subLine, left + 18f, top + 134f, paint(18f, Color.parseColor("#8A849F")))
                 }
             }
             y += (d.relics.size / 3 + d.relics.size % 3) * (cardH + gap) + 16f
+        }
+
+        // ===== 全球遗器排名（scoremyrelic） =====
+        if (rank != null && rank.myRank > 0) {
+            drawCard(c, MARGIN, y, W - MARGIN, y + 76f)
+            c.drawText("全球遗器排名", MARGIN + 24f, y + 34f, paint(26f, Color.parseColor("#241F3D"), true))
+            val percent = (1.0 - rank.myRank.toDouble() / (rank.total + 1)) * 100
+            val rankLine = "第 ${rank.myRank} / 共 ${rank.total} 人 · 超过 ${
+                String.format(Locale.US, "%.1f", percent.coerceIn(0.0, 100.0))
+            }% 玩家"
+            c.drawText(rankLine, MARGIN + 24f, y + 60f, paint(22f, gradeColor(d.totalGrade), true))
+            if (rank.topName.isNotBlank()) {
+                val topLine = "榜首 ${rank.topName} · ${String.format(Locale.US, "%.1f", rank.topScore)} 分"
+                c.drawText(topLine, W - MARGIN - 24f, y + 34f, paint(20f, Color.parseColor("#8A849F")).apply {
+                    textAlign = Paint.Align.RIGHT
+                })
+            }
+            y += 96f
         }
 
         // ===== 签名文案 =====

@@ -190,6 +190,7 @@ object OverlayReminder {
                     // 画面确认渲染出来后再接管声音+震动，与 Activity 上屏后播放的口径一致
                     runCatching { RemindSound.play(appCtx) }
                     if (!manualTest) Prefs.setTodayReminded(appCtx, true)
+                    if (!manualTest && fromAlarm) Prefs.incRemindShown(appCtx)
                     NotifyHelper.cancelRemindNotification(appCtx)
                     if (!shown) {
                         // 附着且有尺寸但视图标记不可见：常见于被锁屏/上层窗口遮挡，记录便于回归定位

@@ -3,6 +3,9 @@ package com.mh.starrailcheckin.util
 import android.content.Context
 import com.mh.starrailcheckin.network.MicaApi
 import com.mh.starrailcheckin.network.SignResult
+import com.mh.starrailcheckin.push.PushDispatcher
+import com.mh.starrailcheckin.push.PushEvent
+import com.mh.starrailcheckin.push.PushPayload
 
 /** 多账号批量/单独签到：临时切换登录态，结束后恢复原账号。 */
 object MultiAccountSigner {
@@ -31,6 +34,14 @@ object MultiAccountSigner {
             NotifyHelper.showSignResultNotification(
                 context, r.success, label, r.message
             )
+            PushDispatcher.dispatchAsync(
+                context,
+                PushPayload(
+                    event = PushEvent.SIGN_RESULT,
+                    title = "签到结果",
+                    body = "[$label] ${if (r.success) "成功" else "失败"}：${r.message}"
+                )
+            )
             LogHelper.i("Sign", "单账号签到结果 success=${r.success} account=$label msg=${r.message}")
             ResultItem(account, r.success, r.message)
         } finally {
@@ -56,6 +67,14 @@ object MultiAccountSigner {
                 if (r.success) Prefs.markLastSign(context, account.id, System.currentTimeMillis())
                 NotifyHelper.showSignResultNotification(
                     context, r.success, label, r.message
+                )
+                PushDispatcher.dispatchAsync(
+                    context,
+                    PushPayload(
+                        event = PushEvent.SIGN_RESULT,
+                        title = "签到结果",
+                        body = "[$label] ${if (r.success) "成功" else "失败"}：${r.message}"
+                    )
                 )
                 LogHelper.i("Sign", "批量签到结果 success=${r.success} account=$label msg=${r.message}")
                 results.add(ResultItem(account, r.success, r.message))

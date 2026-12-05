@@ -28,9 +28,11 @@ class CookieWorker(appContext: Context, params: WorkerParameters) : CoroutineWor
             runCatching { CookieHealthMonitor.checkIfDue(ctx) }.exceptionOrNull()
         }
         return if (failure != null) {
+            Prefs.setTaskError(ctx, Prefs.TASK_COOKIE, failure.message ?: failure.javaClass.simpleName)
             LogHelper.e("CookieWorker", "Cookie 健康检查失败，安排退避重试", failure)
             Result.retry()
         } else {
+            Prefs.clearTaskError(ctx, Prefs.TASK_COOKIE)
             LogHelper.i("CookieWorker", "Cookie 健康检查完成")
             Result.success()
         }
@@ -40,7 +42,7 @@ class CookieWorker(appContext: Context, params: WorkerParameters) : CoroutineWor
         private const val UNIQUE = "starrail_cookie_worker"
 
         /**
-         * WM 兜底节拍（分钟）。与业务节流默认 60min 对齐（可调 15–240），15min 唤醒多数被
+         * WM 兜底节拍（分钟）。与业务节流默认 60min 对齐（可调 15–240），60min 唤醒多数被
          * 节流挡回，故 WM 层拉长到 60min；登录态续期及时性由 Alarm 兜底栈与联网补跑保证。
          */
         private const val INTERVAL_MIN = 60L

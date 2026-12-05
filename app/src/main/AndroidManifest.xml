@@ -11,6 +11,11 @@
     </queries>
 
     <!-- 网络权限 -->
+    <!-- OAID 库只会用到匿名标识，移除其自带的高危权限 -->
+    <uses-permission android:name="android.permission.READ_PHONE_STATE" tools:node="remove" />
+    <uses-permission android:name="android.permission.WRITE_SETTINGS" tools:node="remove" />
+    <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" tools:node="remove" />
+
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
 
@@ -45,12 +50,12 @@
         android:allowBackup="true"
         android:icon="@mipmap/ic_launcher"
         android:label="@string/app_name"
+        android:enableOnBackInvokedCallback="true"
         android:theme="@style/Theme.StarRailCheckin">
         <activity
             android:name=".MainActivity"
             android:exported="false"
-            android:screenOrientation="portrait"
-            android:configChanges="orientation|screenSize" />
+            android:configChanges="orientation|screenSize|keyboardHidden" />
 
         <receiver
             android:name=".AlarmReceiver"
@@ -66,6 +71,10 @@
                 <action android:name="android.intent.action.TIME_CHANGED" />
             </intent-filter>
         </receiver>
+
+        <receiver
+            android:name=".util.UpdateDownloadCancelReceiver"
+            android:exported="false" />
 
         <service
             android:name=".service.KeepAliveAccessibilityService"
@@ -87,7 +96,7 @@
             android:foregroundServiceType="dataSync" />
 
         <activity
-            android:name=".WelcomeActivity"
+            android:name=".OnboardingActivity"
             android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
@@ -95,24 +104,12 @@
             </intent-filter>
         </activity>
 
-        <activity
-            android:name=".SetupDoneActivity"
-            android:exported="false" />
-
-        <activity
-            android:name=".AgreementActivity"
-            android:exported="false" />
-
         <!-- 图片裁剪（uCrop）：头像 1:1 / 打卡卡片背景扁比例；子类补状态栏避让 -->
         <activity
             android:name=".CropActivity"
             android:exported="false"
             android:screenOrientation="portrait"
             android:theme="@style/Theme.AppCompat.Light.NoActionBar" />
-
-        <activity
-            android:name=".GuideActivity"
-            android:exported="false" />
 
         <activity
             android:name=".LoginWebViewActivity"
@@ -132,19 +129,18 @@
 
         <activity
             android:name=".ui.profile.AllCharactersActivity"
-            android:exported="false" />
+            android:exported="false"
+            android:configChanges="orientation|screenSize|keyboardHidden" />
 
         <activity
             android:name=".ui.profile.AvatarDetailActivity"
-            android:exported="false" />
+            android:exported="false"
+            android:configChanges="orientation|screenSize|keyboardHidden" />
 
         <activity
             android:name=".ui.profile.EnkaShowcaseActivity"
-            android:exported="false" />
-
-        <activity
-            android:name=".ui.profile.EnkaOverviewActivity"
-            android:exported="false" />
+            android:exported="false"
+            android:configChanges="orientation|screenSize|keyboardHidden" />
 
         <activity
             android:name=".ui.account.AccountManagerActivity"
@@ -199,7 +195,7 @@
         <activity
             android:name=".ui.home.ImageViewerActivity"
             android:exported="false"
-            android:screenOrientation="portrait" />
+            android:configChanges="orientation|screenSize|keyboardHidden" />
 
         <activity
             android:name=".RemindDialogActivity"

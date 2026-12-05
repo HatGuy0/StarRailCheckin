@@ -1,6 +1,9 @@
 package com.mh.starrailcheckin.ui.profile
 
+import com.mh.starrailcheckin.ui.components.snack
 import android.content.Context
+import android.content.ContextWrapper
+import android.app.Activity
 import android.content.Intent
 import com.mh.starrailcheckin.network.ApiHosts
 import android.os.Bundle
@@ -8,6 +11,7 @@ import android.widget.Toast
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -18,12 +22,24 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import com.mh.starrailcheckin.ui.glass.GlassTopBarHost
+import com.mh.starrailcheckin.ui.glass.GlassDialog
+import com.mh.starrailcheckin.ui.glass.GlassDialogButtonRow
+import com.mh.starrailcheckin.ui.glass.GlassDialogPillButton
+import com.mh.starrailcheckin.ui.glass.GlassDialogActionColumn
+import com.mh.starrailcheckin.ui.glass.GlassDialogHost
+import com.mh.starrailcheckin.ui.glass.GlassPage
+import com.mh.starrailcheckin.ui.glass.LightSystemBarsOnDarkPage
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -32,6 +48,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
@@ -39,8 +56,12 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.geometry.Size
 import com.mh.starrailcheckin.R
+import com.mh.starrailcheckin.ui.adaptive.AdaptiveLayout
 import com.mh.starrailcheckin.ui.LightBaseActivity
+import com.mh.starrailcheckin.ui.navigation.AppRoute
 import com.mh.starrailcheckin.ui.components.AppCard
 import com.mh.starrailcheckin.ui.components.NavEventOwnerHost
 import com.mh.starrailcheckin.ui.theme.StarRailCheckinTheme
@@ -51,14 +72,23 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import top.yukonga.miuix.kmp.basic.Button
-import top.yukonga.miuix.kmp.basic.Icon
-import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.Text
+import com.mh.starrailcheckin.ui.glass.GlassDialogBody
+import com.mh.starrailcheckin.ui.glass.PillSurfaceButton
+import com.mh.starrailcheckin.ui.glass.LiquidPillButton
+import com.mh.starrailcheckin.ui.glass.PageWallpaper
+import com.mh.starrailcheckin.ui.glass.PageScrims
+import com.mh.starrailcheckin.ui.glass.ProvidePageGlassBackground
+import com.mh.starrailcheckin.ui.glass.LocalPageGlassBackground
+import com.mh.starrailcheckin.ui.glass.rememberWindowBackdrop
+import com.mh.starrailcheckin.ui.glass.GlassInputField
+import com.mh.starrailcheckin.ui.glass.glassAccentColor
 import top.yukonga.miuix.kmp.basic.TextButton
+import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.Scaffold
 import top.yukonga.miuix.kmp.basic.TextField
-import top.yukonga.miuix.kmp.overlay.OverlayDialog
 import top.yukonga.miuix.kmp.theme.MiuixTheme
+import com.mh.starrailcheckin.ui.theme.AppSymbols
 
 /**
  * 角色橱窗查询二级页：输入 UID → 调 enka.network(Mihomo) → 跳 EnkaShowcaseActivity。
@@ -74,12 +104,35 @@ class EnkaInputActivity : LightBaseActivity() {
         setContent {
             NavEventOwnerHost {
                 StarRailCheckinTheme(darkTheme = false, forceDark = true) {
-                    // Scaffold 内置 Miuix 弹窗宿主，否则 OverlayDialog 无处挂载、点击无响应
-                    Scaffold(
-                        containerColor = Color.Transparent,
-                        contentWindowInsets = WindowInsets(0, 0, 0, 0)
-                    ) {
-                        EnkaInputScreen(onBack = { finish() })
+                    val bgPainter = painterResource(R.drawable.enka_bg)
+                    // 与官方 BackdropDemoScaffold 同构：整页只有背景被 layerBackdrop 录进采样层，
+                    // 内容层不录制 —— 卡片/按钮采样到的必然是背后那块星空，不会自采样成白。
+                    val windowSizePx = androidx.compose.ui.platform.LocalWindowInfo.current.containerSize
+                    val windowSize = androidx.compose.ui.geometry.Size(
+                        windowSizePx.width.toFloat(),
+                        windowSizePx.height.toFloat()
+                    )
+                    // 页面本体自带星空背景 + 玻璃容器（见 EnkaInputScreen 内的 GlassPage）；
+                    // 这里只保留弹窗所需的壁纸采样层，供 GlassDialog 使用。
+                    ProvidePageGlassBackground(bgPainter, windowSize) {
+                        val windowBackdrop = rememberWindowBackdrop(
+                            LocalPageGlassBackground.current!!
+                        )
+                        GlassDialogHost(windowBackdrop) {
+                            EnkaInputScreen(
+                                onBack = { finish() },
+                                onOpenShowcase = { raw ->
+                                    val intent = Intent(this@EnkaInputActivity, EnkaShowcaseActivity::class.java)
+                                    intent.putExtra("raw_json", raw)
+                                    startActivity(intent)
+                                },
+                                onNavigate = { route ->
+                                    if (route is AppRoute.AllCharacters) {
+                                        startActivity(Intent(this@EnkaInputActivity, AllCharactersActivity::class.java))
+                                    }
+                                }
+                            )
+                        }
                     }
                 }
             }
@@ -87,10 +140,26 @@ class EnkaInputActivity : LightBaseActivity() {
     }
 }
 
+/**
+ * 角色橱窗页的壁纸：深空星野（行星 + 陨石带，沿用最早的出行星空底图）。
+ * 这张图必须画在 GlassPage 的内容层里 —— 它就是玻璃卡片要折射的那块背景。
+ */
 @Composable
-private fun EnkaInputScreen(onBack: () -> Unit) {
+private fun EnkaStarBackdrop() {
+    PageWallpaper(resId = R.drawable.enka_bg, scrim = PageScrims.Dark)
+}
+
+@Composable
+internal fun EnkaInputScreen(
+    onBack: () -> Unit,
+    onOpenShowcase: (String) -> Unit,
+    onNavigate: (AppRoute) -> Unit
+) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+
+    // 整页深色星空：状态栏/导航栏图标切浅色，离开还原。
+    LightSystemBarsOnDarkPage()
 
     var uidInput by remember { mutableStateOf("") }
     var status by remember { mutableStateOf("") }
@@ -101,10 +170,16 @@ private fun EnkaInputScreen(onBack: () -> Unit) {
     var pendingDelete by remember { mutableStateOf<EnkaHistory.Entry?>(null) }
     var showHelp by remember { mutableStateOf(false) }
     var cachedFallback by remember { mutableStateOf<EnkaHistory.Entry?>(null) }
+    var multiSelect by remember { mutableStateOf(false) }
+    var selected by remember { mutableStateOf<Set<Int>>(emptySet()) }
+    var showBatchDeleteConfirm by remember { mutableStateOf(false) }
+    var compareMeta by remember { mutableStateOf<Pair<EnkaHistory.Entry, EnkaHistory.Entry>?>(null) }
+    var compareDiffs by remember { mutableStateOf<List<EnkaHistoryCompare.CharDiff>>(emptyList()) }
 
     fun refreshHistory() {
         scope.launch {
             history = withContext(Dispatchers.IO) { EnkaHistory.list(context) }
+            selected = emptySet()
         }
     }
 
@@ -116,12 +191,37 @@ private fun EnkaInputScreen(onBack: () -> Unit) {
 
     fun openShowcase(rawJson: String) {
         if (rawJson.isBlank()) {
-            Toast.makeText(context, "该记录数据已损坏", Toast.LENGTH_SHORT).show()
+            snack(context, "该记录数据已损坏")
             return
         }
-        val intent = Intent(context, EnkaShowcaseActivity::class.java)
-        intent.putExtra("raw_json", rawJson)
-        context.startActivity(intent)
+        onOpenShowcase(rawJson)
+    }
+
+    fun exitMultiSelect() {
+        multiSelect = false
+        selected = emptySet()
+    }
+
+    fun toggleSelect(index: Int) {
+        selected = if (index in selected) selected - index else selected + index
+    }
+
+    /** 选中恰好两条时触发对比：index 小者为最新（列表置顶），大者为较早快照。 */
+    fun startCompare() {
+        if (selected.size != 2) return
+        val sorted = history.filter { it.index in selected }.sortedBy { it.index }
+        val newer = sorted.first()
+        val older = sorted.last()
+        compareMeta = newer to older
+        scope.launch {
+            val diffs = withContext(Dispatchers.IO) {
+                EnkaHistoryCompare.compare(
+                    EnkaHistoryCompare.parse(older.rawJson),
+                    EnkaHistoryCompare.parse(newer.rawJson)
+                )
+            }
+            compareDiffs = diffs
+        }
     }
 
     fun queryEnka() {
@@ -172,89 +272,73 @@ private fun EnkaInputScreen(onBack: () -> Unit) {
         }
     }
 
+    // 整页玻璃容器：星空壁纸画在容器内容层里，卡片/胶囊由容器着色器直接对这块壁纸取样，
+    // 因此卡内像素必然等于背后壁纸，不会再出现"卡内一片白"。
+    // 注意：本页实际由 MainActivity 的 NavDisplay 渲染（EnkaInputActivity 是早期独立壳），两处共用此 Composable。
+    val bgPainter = painterResource(R.drawable.enka_bg)
+    val windowSizePx = LocalWindowInfo.current.containerSize
+    val windowSize = Size(windowSizePx.width.toFloat(), windowSizePx.height.toFloat())
+    GlassPage(background = { EnkaStarBackdrop() }) {
+    // 页面壁纸作为按钮取像源：LiquidButton 按自身窗口位置从这张星空图上取像素。
+    ProvidePageGlassBackground(bgPainter, windowSize) {
     Box(modifier = Modifier.fillMaxSize()) {
-        // 星空碎石背景（竖屏裁切适配）
-        Image(
-            painter = painterResource(R.drawable.enka_bg),
-            contentDescription = null,
-            modifier = Modifier.fillMaxSize(),
-            contentScale = ContentScale.Crop
-        )
-        // 深色压暗遮罩：保留星空氛围，顶部加深保证浅色标题可读
-        Box(
+     GlassTopBarHost(
+        title = "角色橱窗查询",
+        onBack = onBack,
+        lightContent = true,
+        backgroundUnderlay = { with(bgPainter) { draw(size) } },
+    ) { _ ->
+       Column(
             modifier = Modifier
                 .fillMaxSize()
-                .background(
-                    Brush.verticalGradient(
-                        colors = listOf(
-                            Color(0xE60A0D18),
-                            Color(0x990A0D18),
-                            Color(0xB30A0D18)
-                        )
-                    )
-                )
-        )
-
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .verticalScroll(rememberScrollState())
                 .padding(bottom = 24.dp),
             verticalArrangement = Arrangement.Top
         ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .statusBarsPadding()
-                .padding(start = 8.dp, end = 16.dp, top = 8.dp, bottom = 8.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            IconButton(onClick = onBack) {
-                Icon(
-                    painter = painterResource(R.drawable.ic_back),
-                    contentDescription = "返回",
-                    tint = Color.White
-                )
-            }
-            Spacer(Modifier.width(4.dp))
-            Text(
-                text = "角色橱窗查询",
-                fontSize = 20.sp,
-                color = Color.White
-            )
-        }
 
-        Column(modifier = Modifier.padding(16.dp)) {
-            AppCard {
-                Column(modifier = Modifier.padding(16.dp)) {
-                    TextField(
+        Column(
+            modifier = Modifier
+                .widthIn(max = AdaptiveLayout.NARROW_MAX_WIDTH_DP.dp)
+                .align(Alignment.CenterHorizontally)
+                .fillMaxWidth()
+                .padding(16.dp)
+        ) {
+            // 玻璃卡片内只保留「透明输入框 + 文字」：卡片内任何整块底色都会吃掉透光，
+            // 按钮全部挪到卡片外，做成独立的玻璃胶囊（对齐官方 ButtonsContent 形态）。
+            AppCard(glass = true) {
+                Column(modifier = Modifier.padding(horizontal = 18.dp, vertical = 16.dp)) {
+                    GlassInputField(
                         value = uidInput,
                         onValueChange = { uidInput = it },
                         label = "输入 9 位 UID",
-                        singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
-                    Spacer(Modifier.height(16.dp))
-                    Button(
-                        onClick = { queryEnka() },
-                        enabled = !loading,
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Text("查询角色橱窗")
-                    }
-                    Spacer(Modifier.height(8.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        TextButton(
-                            text = "查询说明",
-                            onClick = { showHelp = true },
-                            modifier = Modifier.weight(1f)
-                        )
-                        TextButton(
-                            text = "历史管理",
-                            onClick = { showManage = true },
-                            modifier = Modifier.weight(1f)
-                        )
-                    }
+                }
+            }
+
+            Spacer(Modifier.height(12.dp))
+            LiquidPillButton(
+                onClick = { queryEnka() },
+                enabled = !loading,
+                tint = glassAccentColor(),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text("查询角色橱窗", color = Color.White)
+            }
+            Spacer(Modifier.height(8.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                LiquidPillButton(
+                    onClick = { showHelp = true },
+                    surfaceColor = Color.White.copy(alpha = 0.10f),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Text("查询说明", color = Color.White)
+                }
+                LiquidPillButton(
+                    onClick = { showManage = true },
+                    surfaceColor = Color.White.copy(alpha = 0.10f),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Text("历史管理", color = Color.White)
                 }
             }
 
@@ -262,21 +346,19 @@ private fun EnkaInputScreen(onBack: () -> Unit) {
                 Spacer(Modifier.height(12.dp))
                 Text(
                     text = status,
-                    fontSize = 13.sp,
-                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary
+                    style = MiuixTheme.textStyles.footnote1,
+                    color = Color.White.copy(alpha = 0.78f)
                 )
             }
 
             // 全角色面板查询入口（Cookie 战绩接口，与 Enka 橱窗相互独立）
             Spacer(Modifier.height(12.dp))
-            AppCard {
+            AppCard(glass = true) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clickable {
-                            context.startActivity(
-                                Intent(context, AllCharactersActivity::class.java)
-                            )
+                            onNavigate(AppRoute.AllCharacters)
                         }
                         .padding(horizontal = 16.dp, vertical = 14.dp),
                     verticalAlignment = Alignment.CenterVertically
@@ -284,53 +366,59 @@ private fun EnkaInputScreen(onBack: () -> Unit) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
                             text = "全角色面板查询",
-                            fontSize = 15.sp,
-                            color = MiuixTheme.colorScheme.onSurface
+                            style = MiuixTheme.textStyles.body2,
+                            color = Color.White
                         )
                         Spacer(Modifier.height(2.dp))
                         Text(
                             text = "需要登录且获取到Cookie",
-                            fontSize = 12.sp,
-                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary
+                            style = MiuixTheme.textStyles.footnote1,
+                            color = Color.White.copy(alpha = 0.66f)
                         )
                     }
-                    Text(
-                        text = "›",
-                        fontSize = 22.sp,
-                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary
+                    Icon(
+                        imageVector = AppSymbols.forward,
+                        contentDescription = null,
+                        tint = Color.White.copy(alpha = 0.66f),
+                        modifier = Modifier.size(16.dp)
                     )
                 }
             }
         }
         }
     }
+    }
+    }
+    }
 
     // 查询说明弹窗
     if (showHelp) {
-        OverlayDialog(
+        GlassDialog(
             show = true,
             title = "查询说明",
             onDismissRequest = { showHelp = false },
             content = {
-                Text(
+                GlassDialogBody(
                     text = "1. 在游戏内个人头像页查看 9 位 UID\n" +
                         "2. 该玩家需在米游社开启【角色详情对外展示】\n" +
                         "3. 数据来源于 Mihomo（鳄梨），国内访问速度快\n" +
                         "4. 面板为站街白板数值，含光锥常驻被动与遗器套装效果\n" +
                         "5. 首次加载可能需要几秒钟，请耐心等待",
-                    fontSize = 14.sp,
-                    color = MiuixTheme.colorScheme.onSurface
                 )
-                Row(horizontalArrangement = Arrangement.End) {
-                    TextButton(text = "知道了", onClick = { showHelp = false })
-                }
+                GlassDialogPillButton(
+                    text = "知道了",
+                    onClick = { showHelp = false },
+                    primary = true,
+                    expand = false,
+                    modifier = Modifier.fillMaxWidth()
+                )
             }
         )
     }
 
     // 历史管理弹窗
     if (showManage) {
-        OverlayDialog(
+        GlassDialog(
             show = true,
             title = "管理记录",
             onDismissRequest = { showManage = false },
@@ -339,56 +427,87 @@ private fun EnkaInputScreen(onBack: () -> Unit) {
                     if (history.isEmpty()) {
                         Text(
                             text = "暂无历史记录，成功查询后会自动保存角色快照",
-                            fontSize = 13.sp,
+                            style = MiuixTheme.textStyles.body2,
                             color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                             modifier = Modifier.padding(vertical = 12.dp)
                         )
                     } else {
                         history.forEach { entry ->
                             val who = if (entry.nickname.isBlank()) "未知" else entry.nickname
+                            val isChecked = entry.index in selected
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .clickable { openShowcase(entry.rawJson) }
+                                    .clickable {
+                                        if (multiSelect) toggleSelect(entry.index) else openShowcase(entry.rawJson)
+                                    }
                                     .padding(vertical = 12.dp, horizontal = 4.dp),
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
+                                if (multiSelect) {
+                                    SelectCheck(isChecked)
+                                    Spacer(Modifier.width(8.dp))
+                                }
                                 Column(modifier = Modifier.weight(1f)) {
-                                    Text(
+                                    GlassDialogBody(
                                         text = "UID ${entry.uid.ifBlank { "未知" }} · $who",
-                                        fontSize = 14.sp,
-                                        color = MiuixTheme.colorScheme.onSurface
                                     )
                                     Spacer(Modifier.height(2.dp))
                                     Text(
                                         text = entry.date,
-                                        fontSize = 12.sp,
+                                        style = MiuixTheme.textStyles.footnote1,
                                         color = MiuixTheme.colorScheme.onSurfaceVariantSummary
                                     )
                                 }
-                                Text(
-                                    text = "删除",
-                                    fontSize = 13.sp,
-                                    color = MiuixTheme.colorScheme.primary,
-                                    modifier = Modifier
-                                        .clickable { pendingDelete = entry }
-                                        .padding(horizontal = 10.dp, vertical = 6.dp)
-                                )
+                                if (!multiSelect) {
+                                    Text(
+                                        text = "删除",
+                                        style = MiuixTheme.textStyles.footnote1,
+                                        color = MiuixTheme.colorScheme.primary,
+                                        modifier = Modifier
+                                            .clickable { pendingDelete = entry }
+                                            .padding(horizontal = 10.dp, vertical = 6.dp)
+                                    )
+                                }
                             }
                         }
                     }
-                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        TextButton(
-                            text = "清空全部",
-                            onClick = { showClearConfirm = true },
-                            modifier = Modifier.weight(1f)
-                        )
-                        TextButton(
-                            text = "关闭",
-                            onClick = { showManage = false },
-                            modifier = Modifier.weight(1f)
-                        )
+                    if (multiSelect) {
+                        GlassDialogActionColumn {
+                            GlassDialogPillButton(
+                                text = "对比",
+                                primary = true,
+                                enabled = selected.size == 2,
+                                onClick = { startCompare() }
+                            )
+                            GlassDialogPillButton(
+                                text = "删除所选(${selected.size})",
+                                enabled = selected.isNotEmpty(),
+                                onClick = { showBatchDeleteConfirm = true }
+                            )
+                            GlassDialogPillButton(
+                                text = "取消",
+                                onClick = { exitMultiSelect() }
+                            )
+                        }
+                    } else {
+                        GlassDialogActionColumn {
+                            GlassDialogPillButton(
+                                text = "多选对比",
+                                primary = true,
+                                enabled = history.isNotEmpty(),
+                                onClick = { multiSelect = true }
+                            )
+                            GlassDialogPillButton(
+                                text = "清空全部",
+                                onClick = { showClearConfirm = true }
+                            )
+                            GlassDialogPillButton(
+                                text = "关闭",
+                                onClick = { showManage = false }
+                            )
+                        }
                     }
                 }
             }
@@ -397,33 +516,26 @@ private fun EnkaInputScreen(onBack: () -> Unit) {
 
     // 清空二次确认
     if (showClearConfirm) {
-        OverlayDialog(
+        GlassDialog(
             show = true,
             title = "确认清空",
             onDismissRequest = { showClearConfirm = false },
             content = {
-                Text(
+                GlassDialogBody(
                     text = "确定清空全部角色橱窗查询历史？",
                     fontSize = 14.sp,
-                    color = MiuixTheme.colorScheme.onSurface
                 )
-                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    TextButton(
-                        text = "取消",
-                        onClick = { showClearConfirm = false },
-                        modifier = Modifier.weight(1f)
-                    )
-                    TextButton(
-                        text = "清空",
-                        onClick = {
+                GlassDialogButtonRow(
+                    confirmText = "清空",
+                    onConfirm = {
                             EnkaHistory.clear(context)
                             refreshHistory()
                             showClearConfirm = false
                             showManage = false
                         },
-                        modifier = Modifier.weight(1f)
-                    )
-                }
+                    dismissText = "取消",
+                    onDismiss = { showClearConfirm = false }
+                )
             }
         )
     }
@@ -431,32 +543,83 @@ private fun EnkaInputScreen(onBack: () -> Unit) {
     // 单条删除二次确认
     pendingDelete?.let { entry ->
         val who = if (entry.nickname.isBlank()) "未知" else entry.nickname
-        OverlayDialog(
+        GlassDialog(
             show = true,
             title = "删除记录",
             onDismissRequest = { pendingDelete = null },
             content = {
-                Text(
+                GlassDialogBody(
                     text = "确定删除 UID ${entry.uid.ifBlank { "未知" }} · $who 的查询记录？",
                     fontSize = 14.sp,
-                    color = MiuixTheme.colorScheme.onSurface
                 )
-                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    TextButton(
-                        text = "取消",
-                        onClick = { pendingDelete = null },
-                        modifier = Modifier.weight(1f)
-                    )
-                    TextButton(
-                        text = "删除",
-                        onClick = {
+                GlassDialogButtonRow(
+                    confirmText = "删除",
+                    onConfirm = {
                             EnkaHistory.delete(context, entry.index)
                             refreshHistory()
                             pendingDelete = null
                             if (history.isEmpty()) showManage = false
                         },
-                        modifier = Modifier.weight(1f)
+                    dismissText = "取消",
+                    onDismiss = { pendingDelete = null }
+                )
+            }
+        )
+    }
+
+    // 批量删除二次确认
+    if (showBatchDeleteConfirm) {
+        GlassDialog(
+            show = true,
+            title = "批量删除",
+            onDismissRequest = { showBatchDeleteConfirm = false },
+            content = {
+                GlassDialogBody(
+                    text = "确定删除选中的 ${selected.size} 条查询记录？此操作不可恢复。",
+                    fontSize = 14.sp,
+                )
+                GlassDialogButtonRow(
+                    confirmText = "删除",
+                    onConfirm = {
+                            EnkaHistory.deleteIndices(context, selected)
+                            refreshHistory()
+                            showBatchDeleteConfirm = false
+                            exitMultiSelect()
+                            if (history.isEmpty()) showManage = false
+                        },
+                    dismissText = "取消",
+                    onDismiss = { showBatchDeleteConfirm = false }
+                )
+            }
+        )
+    }
+
+    // 两条快照对比弹窗
+    compareMeta?.let { (newer, older) ->
+        GlassDialog(
+            show = true,
+            title = "快照对比",
+            onDismissRequest = {
+                compareMeta = null
+                compareDiffs = emptyList()
+            },
+            content = {
+                Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+                    Text(
+                        text = "${older.date}  →  ${newer.date}",
+                        style = MiuixTheme.textStyles.footnote1,
+                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary
                     )
+                    Spacer(Modifier.height(8.dp))
+                    if (compareDiffs.isEmpty()) {
+                        Text(
+                            text = "两条快照均无可解析的角色数据",
+                            style = MiuixTheme.textStyles.body2,
+                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary
+                        )
+                    } else {
+                        compareDiffs.forEach { diff -> CompareCharCard(diff) }
+                    }
                 }
             }
         )
@@ -464,31 +627,23 @@ private fun EnkaInputScreen(onBack: () -> Unit) {
 
     // 联网失败缓存回退弹窗
     cachedFallback?.let { cached ->
-        OverlayDialog(
+        GlassDialog(
             show = true,
             title = "查看缓存",
             onDismissRequest = { cachedFallback = null },
             content = {
-                Text(
+                GlassDialogBody(
                     text = "联网获取失败，是否查看上次保存的面板缓存？",
-                    fontSize = 14.sp,
-                    color = MiuixTheme.colorScheme.onSurface
                 )
-                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    TextButton(
-                        text = "取消",
-                        onClick = { cachedFallback = null },
-                        modifier = Modifier.weight(1f)
-                    )
-                    TextButton(
-                        text = "查看缓存",
-                        onClick = {
+                GlassDialogButtonRow(
+                    confirmText = "查看缓存",
+                    onConfirm = {
                             openShowcase(cached.rawJson)
                             cachedFallback = null
                         },
-                        modifier = Modifier.weight(1f)
-                    )
-                }
+                    dismissText = "取消",
+                    onDismiss = { cachedFallback = null }
+                )
             }
         )
     }
@@ -853,3 +1008,89 @@ private fun mirProp(src: JSONObject): JSONObject {
     out.put("percent", src.optBoolean("percent", false))
     return out
 }
+
+/** 多选模式下的自绘勾选框。 */
+@Composable
+private fun SelectCheck(checked: Boolean) {
+    Box(
+        modifier = Modifier
+            .size(20.dp)
+            .clip(RoundedCornerShape(6.dp))
+            .background(if (checked) MiuixTheme.colorScheme.primary else Color.Transparent)
+            .border(
+                1.dp,
+                if (checked) MiuixTheme.colorScheme.primary
+                else MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                RoundedCornerShape(6.dp)
+            ),
+        contentAlignment = Alignment.Center
+    ) {
+        if (checked) {
+            Text(text = "✓", color = Color.White, style = MiuixTheme.textStyles.body2)
+        }
+    }
+}
+
+@Composable
+private fun CompareCharCard(diff: EnkaHistoryCompare.CharDiff) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 8.dp)
+    ) {
+        GlassDialogBody(
+            text = diff.name,
+        )
+        Spacer(Modifier.height(4.dp))
+        diff.fields.forEach { f ->
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 3.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = f.label,
+                    style = MiuixTheme.textStyles.footnote1,
+                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary
+                )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        text = EnkaHistoryCompare.format(f.oldVal, f.percent),
+                        style = MiuixTheme.textStyles.footnote1,
+                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary
+                    )
+                    Text(
+                        text = " → ",
+                        style = MiuixTheme.textStyles.footnote1,
+                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary
+                    )
+                    val (dirText, dirColor) = diffDir(f.kind)
+                    Text(
+                        text = "${EnkaHistoryCompare.format(f.newVal, f.percent)}$dirText",
+                        style = MiuixTheme.textStyles.footnote1,
+                        color = dirColor
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun diffDir(kind: EnkaHistoryCompare.DiffKind): Pair<String, Color> {
+    val up = Color(0xFF33D69F)
+    val down = Color(0xFFF26D6D)
+    val muted = MiuixTheme.colorScheme.onSurfaceVariantSummary
+    return when (kind) {
+        EnkaHistoryCompare.DiffKind.Up -> " ↑" to up
+        EnkaHistoryCompare.DiffKind.Down -> " ↓" to down
+        EnkaHistoryCompare.DiffKind.Flat -> "" to muted
+        EnkaHistoryCompare.DiffKind.OnlyNew -> " 新增" to MiuixTheme.colorScheme.primary
+        EnkaHistoryCompare.DiffKind.OnlyOld -> " 移除" to muted
+        EnkaHistoryCompare.DiffKind.NA -> "" to muted
+    }
+}
+
+

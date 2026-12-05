@@ -1,12 +1,19 @@
+@file:OptIn(top.yukonga.miuix.kmp.interfaces.ExperimentalScrollBarApi::class)
+
 package com.mh.starrailcheckin.ui.account
 
+import com.mh.starrailcheckin.ui.components.snack
+import com.mh.starrailcheckin.ui.glass.GlassFixedTopBarHost
 import android.os.Bundle
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.appcompat.app.AppCompatActivity
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -14,15 +21,23 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import com.mh.starrailcheckin.ui.glass.GlassDialog
+import com.mh.starrailcheckin.ui.glass.GlassDialogButtonRow
+import com.mh.starrailcheckin.ui.glass.GlassDialogPillButton
+import com.mh.starrailcheckin.ui.glass.GlassActivityShell
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -33,52 +48,62 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.mh.starrailcheckin.LoginWebViewActivity
 import com.mh.starrailcheckin.R
+import com.mh.starrailcheckin.ui.adaptive.AdaptiveLayout
 import com.mh.starrailcheckin.network.MicaApi
-import com.mh.starrailcheckin.ui.LightBaseActivity
+import com.mh.starrailcheckin.ui.components.AsyncImageView
+import com.mh.starrailcheckin.ui.profile.EnkaImageLoader
 import com.mh.starrailcheckin.ui.components.AppCard
 import com.mh.starrailcheckin.ui.components.DialogButtonRow
 import com.mh.starrailcheckin.ui.components.DialogSingleButton
 import com.mh.starrailcheckin.ui.components.NavEventOwnerHost
 import com.mh.starrailcheckin.ui.theme.LocalSuccessColor
 import com.mh.starrailcheckin.ui.theme.StarRailCheckinTheme
+import com.mh.starrailcheckin.ui.glass.GlassDialogBody
+import com.mh.starrailcheckin.ui.glass.GlassLiquidButton
+import com.mh.starrailcheckin.ui.glass.glassAccentColor
+import com.mh.starrailcheckin.util.AccountOverview
 import com.mh.starrailcheckin.util.MultiAccountSigner
+import com.mh.starrailcheckin.util.BitmapSampler
+import java.io.File
 import com.mh.starrailcheckin.util.Prefs
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.Locale
 import top.yukonga.miuix.kmp.basic.Button
-import top.yukonga.miuix.kmp.basic.Icon
-import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.InfiniteProgressIndicator
 import top.yukonga.miuix.kmp.basic.Scaffold
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextButton
-import top.yukonga.miuix.kmp.basic.TopAppBar
-import top.yukonga.miuix.kmp.overlay.OverlayDialog
 import top.yukonga.miuix.kmp.theme.MiuixTheme
+import top.yukonga.miuix.kmp.basic.verticalScrollBar
+import androidx.compose.foundation.lazy.rememberLazyListState
 
 /** 多账号管理：保存、切换、单独/批量签到。 */
-class AccountManagerActivity : LightBaseActivity() {
+class AccountManagerActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContent {
             NavEventOwnerHost {
-                StarRailCheckinTheme(darkTheme = false) {
+                StarRailCheckinTheme() {
+                    GlassActivityShell {
                     Scaffold(
                         containerColor = Color.Transparent,
                         contentWindowInsets = WindowInsets(0, 0, 0, 0)
                     ) {
                         AccountScreen(onBack = { finish() })
+                    }
                     }
                 }
             }
@@ -87,7 +112,7 @@ class AccountManagerActivity : LightBaseActivity() {
 }
 
 @Composable
-private fun AccountScreen(onBack: () -> Unit) {
+internal fun AccountScreen(onBack: () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var reload by remember { mutableIntStateOf(0) }
@@ -97,6 +122,9 @@ private fun AccountScreen(onBack: () -> Unit) {
     var signingUid by remember { mutableStateOf<String?>(null) }
     var deleteTarget by remember { mutableStateOf<Prefs.Account?>(null) }
     var resultText by remember { mutableStateOf<String?>(null) }
+    var overviewVisible by remember { mutableStateOf(false) }
+    var overviewLoading by remember { mutableStateOf(false) }
+    var overviewItems by remember { mutableStateOf(emptyList<AccountOverview.Item>()) }
 
     fun refresh() {
         accounts = Prefs.accounts(context)
@@ -131,37 +159,38 @@ private fun AccountScreen(onBack: () -> Unit) {
             signingUid = account.id
             val r = withContext(Dispatchers.IO) { MultiAccountSigner.signOne(context, account) }
             signingUid = null
-            Toast.makeText(
-                context,
-                (if (r.success) "签到成功" else "签到失败") + "：" + r.message,
-                Toast.LENGTH_SHORT
-            ).show()
+            snack(context, (if (r.success) "签到成功" else "签到失败") + "：" + r.message)
             refresh()
         }
     }
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(MiuixTheme.colorScheme.background)
-            .navigationBarsPadding()
-    ) {
-        TopAppBar(
-            title = "多账号管理",
-            navigationIcon = {
-                IconButton(onClick = onBack) {
-                    Icon(
-                        painter = painterResource(R.drawable.ic_back),
-                        contentDescription = "返回",
-                        tint = MiuixTheme.colorScheme.onBackground
-                    )
-                }
-            }
-        )
+    fun openOverview() {
+        if (overviewVisible) return
+        overviewVisible = true
+        scope.launch {
+            overviewLoading = true
+            val list = withContext(Dispatchers.IO) { AccountOverview.fetch(context, accounts) }
+            overviewItems = list
+            overviewLoading = false
+        }
+    }
 
+    GlassFixedTopBarHost(
+        title = "多账号管理",
+        onBack = onBack,
+        modifier = Modifier.background(MiuixTheme.colorScheme.background)
+    ) { topInset ->
+        val listState = rememberLazyListState()
         LazyColumn(
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = androidx.compose.foundation.layout.PaddingValues(16.dp),
+            state = listState,
+            modifier = Modifier
+                .widthIn(max = AdaptiveLayout.FEED_MAX_WIDTH_DP.dp)
+                .fillMaxSize()
+                .verticalScrollBar(listState)
+                .navigationBarsPadding(),
+            contentPadding = androidx.compose.foundation.layout.PaddingValues(
+                start = 16.dp, end = 16.dp, bottom = 16.dp, top = topInset + 16.dp
+            ),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             item {
@@ -182,14 +211,21 @@ private fun AccountScreen(onBack: () -> Unit) {
                                 color = MiuixTheme.colorScheme.onSurfaceSecondary
                             )
                         }
-                        if (signingAll) {
-                            InfiniteProgressIndicator(modifier = Modifier.size(20.dp))
-                        } else {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             TextButton(
-                                text = "全部签到",
+                                text = "账号总览",
                                 enabled = accounts.isNotEmpty(),
-                                onClick = { signAll() }
+                                onClick = { openOverview() }
                             )
+                            if (signingAll) {
+                                InfiniteProgressIndicator(modifier = Modifier.size(20.dp))
+                            } else {
+                                TextButton(
+                                    text = "全部签到",
+                                    enabled = accounts.isNotEmpty(),
+                                    onClick = { signAll() }
+                                )
+                            }
                         }
                     }
                 }
@@ -230,25 +266,7 @@ private fun AccountScreen(onBack: () -> Unit) {
                 AppCard(modifier = Modifier.fillMaxWidth()) {
                     Column(modifier = Modifier.padding(14.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            Column(
-                                modifier = Modifier
-                                    .size(42.dp)
-                                    .clip(CircleShape)
-                                    .background(
-                                        if (isActive) MiuixTheme.colorScheme.primary
-                                        else MiuixTheme.colorScheme.surfaceVariant
-                                    ),
-                                horizontalAlignment = Alignment.CenterHorizontally
-                            ) {
-                                Text(
-                                    text = (account.nickname.ifBlank { account.uid }).take(1)
-                                        .ifBlank { "米" },
-                                    color = if (isActive) Color.White
-                                    else MiuixTheme.colorScheme.onSurfaceSecondary,
-                                    fontSize = 18.sp,
-                                    modifier = Modifier.padding(top = 9.dp)
-                                )
-                            }
+                            AccountAvatar(account = account, isActive = isActive)
                             Spacer(modifier = Modifier.width(12.dp))
                             Column(modifier = Modifier.weight(1f)) {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -273,7 +291,7 @@ private fun AccountScreen(onBack: () -> Unit) {
                                     }
                                 }
                                 Text(
-                                    text = "UID ${account.uid.ifBlank { "—" }} · ${account.server.ifBlank { "未知区服" }}",
+                                    text = "UID ${account.uid.ifBlank { "—" }} · ${MicaApi.regionName(account.server).ifBlank { "未知区服" }}",
                                     style = MiuixTheme.textStyles.footnote1,
                                     color = MiuixTheme.colorScheme.onSurfaceSecondary
                                 )
@@ -281,17 +299,17 @@ private fun AccountScreen(onBack: () -> Unit) {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     Text(
                                         text = healthText,
-                                        fontSize = 11.sp,
+                                        style = MiuixTheme.textStyles.footnote2,
                                         color = healthColor
                                     )
                                     Text(
                                         text = " · ",
-                                        fontSize = 11.sp,
+                                        style = MiuixTheme.textStyles.footnote2,
                                         color = MiuixTheme.colorScheme.onSurfaceSecondary
                                     )
                                     Text(
                                         text = signText,
-                                        fontSize = 11.sp,
+                                        style = MiuixTheme.textStyles.footnote2,
                                         color = MiuixTheme.colorScheme.onSurfaceSecondary
                                     )
                                 }
@@ -312,8 +330,19 @@ private fun AccountScreen(onBack: () -> Unit) {
                                 onClick = {
                                     if (Prefs.switchAccount(context, account.id)) {
                                         MicaApi.clearAccountCache()
-                                        Toast.makeText(context, "已切换到 ${account.nickname}", Toast.LENGTH_SHORT).show()
+                                        snack(context, "已切换到 ${account.nickname}")
                                         refresh()
+                                        // 顺手补一次账号资料（昵称/头像）：切换后才拉，单个请求，失败不影响使用
+                                        scope.launch {
+                                            withContext(Dispatchers.IO) {
+                                                runCatching { MicaApi.fetchUserInfo(context) }.getOrNull()?.let { ui ->
+                                                    if (ui.nickname.isNotBlank()) Prefs.setNickname(context, ui.nickname)
+                                                    if (ui.avatarUrl.isNotBlank()) Prefs.setAvatarUrl(context, ui.avatarUrl)
+                                                    Prefs.saveCurrentAccount(context)
+                                                }
+                                            }
+                                            refresh()
+                                        }
                                     }
                                 },
                                 modifier = Modifier.weight(1f)
@@ -329,15 +358,16 @@ private fun AccountScreen(onBack: () -> Unit) {
             }
 
             item {
-                Button(
+                GlassLiquidButton(
                     onClick = {
                         loginLauncher.launch(
                             android.content.Intent(context, LoginWebViewActivity::class.java)
                         )
                     },
+                    tint = glassAccentColor(),
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Text("添加账号（网页登录）")
+                    Text("添加账号（网页登录）", color = Color.White)
                 }
             }
 
@@ -354,17 +384,16 @@ private fun AccountScreen(onBack: () -> Unit) {
     }
 
     deleteTarget?.let { target ->
-        OverlayDialog(
+        GlassDialog(
             show = true,
             onDismissRequest = { deleteTarget = null },
             title = "删除账号",
             content = {
-                Text(
+                GlassDialogBody(
                     text = "确定删除「${target.nickname.ifBlank { target.uid.ifBlank { "该账号" } }}」吗？" +
-                        "删除后 Cookie 将从本机移除。",
-                    style = MiuixTheme.textStyles.body2
+                        "删除后 Cookie 将从本机移除。"
                 )
-                DialogButtonRow(
+                GlassDialogButtonRow(
                     confirmText = "删除",
                     dismissText = "取消",
                     onConfirm = {
@@ -372,7 +401,7 @@ private fun AccountScreen(onBack: () -> Unit) {
                         MicaApi.clearAccountCache()
                         deleteTarget = null
                         refresh()
-                        Toast.makeText(context, "已删除", Toast.LENGTH_SHORT).show()
+                        snack(context, "已删除")
                     },
                     onDismiss = { deleteTarget = null }
                 )
@@ -381,17 +410,190 @@ private fun AccountScreen(onBack: () -> Unit) {
     }
 
     resultText?.let { text ->
-        OverlayDialog(
+        GlassDialog(
             show = true,
             onDismissRequest = { resultText = null },
             title = "签到结果",
             content = {
-                Text(text = text, style = MiuixTheme.textStyles.body2)
-                DialogSingleButton(
+                GlassDialogBody(text = text)
+                GlassDialogPillButton(
                     text = "知道了",
+                    primary = true,
                     onClick = { resultText = null }
                 )
             }
+        )
+    }
+
+    if (overviewVisible) {
+        GlassDialog(
+            show = true,
+            onDismissRequest = { overviewVisible = false },
+            title = "账号总览",
+            content = {
+                Column {
+                    if (overviewLoading && overviewItems.isEmpty()) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 28.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            InfiniteProgressIndicator(modifier = Modifier.size(24.dp))
+                        }
+                    } else {
+                        Column(
+                            modifier = Modifier
+                                .heightIn(max = 380.dp)
+                                .verticalScroll(rememberScrollState())
+                        ) {
+                            overviewItems.forEach { item -> OverviewRow(item) }
+                        }
+                    }
+                    GlassDialogPillButton(
+                        text = "关闭",
+                        primary = true,
+                        onClick = { overviewVisible = false }
+                    )
+                }
+            }
+        )
+    }
+}
+
+@Composable
+private fun OverviewRow(item: AccountOverview.Item) {
+    val account = item.account
+    val expired = item.authExpired
+    val nameColor = if (expired) MiuixTheme.colorScheme.error else MiuixTheme.colorScheme.onSurface
+    val signColor = if (item.signedToday) LocalSuccessColor.current
+    else MiuixTheme.colorScheme.onSurfaceSecondary
+    val staminaText = item.staminaCurrent?.let { cur ->
+        item.staminaMax?.let { max -> "$cur/$max" } ?: cur.toString()
+    } ?: "—"
+    val avatarText = item.avatarNum?.toString() ?: "—"
+    val daysText = item.activeDays?.let { "$it 天" } ?: "—"
+
+    AppCard(modifier = Modifier.fillMaxWidth().padding(bottom = 10.dp)) {
+        Column(modifier = Modifier.padding(12.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = account.nickname.ifBlank { "未命名账号" },
+                        style = MiuixTheme.textStyles.body1,
+                        fontWeight = FontWeight.Bold,
+                        color = nameColor,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = "UID ${account.uid.ifBlank { "—" }} · ${MicaApi.regionName(account.server).ifBlank { "未知区服" }}",
+                        style = MiuixTheme.textStyles.footnote1,
+                        color = MiuixTheme.colorScheme.onSurfaceSecondary
+                    )
+                }
+                Text(
+                    text = if (item.signedToday) "今日已签" else "未签到",
+                    style = MiuixTheme.textStyles.footnote1,
+                    color = signColor
+                )
+            }
+
+            Spacer(modifier = Modifier.height(10.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(20.dp)) {
+                OverviewMetric("体力", staminaText)
+                OverviewMetric("角色", avatarText)
+                OverviewMetric("游玩天数", daysText)
+            }
+
+            if (item.message != null) {
+                Spacer(modifier = Modifier.height(6.dp))
+                Text(
+                    text = item.message,
+                    style = MiuixTheme.textStyles.footnote2,
+                    color = MiuixTheme.colorScheme.error
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun OverviewMetric(label: String, value: String) {
+    Column {
+        Text(
+            text = label,
+            fontSize = 10.sp,
+            color = MiuixTheme.colorScheme.onSurfaceSecondary
+        )
+        Text(
+            text = value,
+            style = MiuixTheme.textStyles.footnote1,
+            fontWeight = FontWeight.Bold,
+            color = MiuixTheme.colorScheme.onSurface
+        )
+    }
+}
+
+/**
+ * 账号头像：当前账号优先用本地已缓存/已裁剪的头像文件（与「我的」页同源），
+ * 其他账号用保存时落下的 avatarUrl 联网加载；两样都没有才回落到昵称首字母。
+ */
+@Composable
+private fun AccountAvatar(account: Prefs.Account, isActive: Boolean) {
+    val context = LocalContext.current
+    val url = account.avatarUrl.ifBlank { if (isActive) Prefs.avatarUrl(context) else "" }
+    var local by remember(account.id, isActive) { mutableStateOf<androidx.compose.ui.graphics.ImageBitmap?>(null) }
+
+    LaunchedEffect(account.id, isActive) {
+        local = withContext(Dispatchers.IO) {
+            if (!isActive) return@withContext null
+            Prefs.customAvatarPath(context)?.let { path ->
+                runCatching {
+                    BitmapSampler.decodeFile(path, 256)?.asImageBitmap()
+                }.getOrNull()?.let { return@withContext it }
+            }
+            val cached = File(context.filesDir, "avatar_remote.img")
+            if (cached.exists()) {
+                runCatching { BitmapSampler.decodeFile(cached.absolutePath, 256)?.asImageBitmap() }.getOrNull()
+            } else null
+        }
+    }
+
+    val localBmp = local
+    if (localBmp != null) {
+        Image(
+            bitmap = localBmp,
+            contentDescription = account.nickname,
+            contentScale = ContentScale.Crop,
+            modifier = Modifier.size(42.dp).clip(CircleShape)
+        )
+        return
+    }
+    if (url.isNotBlank()) {
+        AsyncImageView(
+            modifier = Modifier.size(42.dp).clip(CircleShape),
+            circle = true,
+            loader = { iv, onState -> EnkaImageLoader.loadUrl(context, url, iv, maxEdge = 256, onState = onState) }
+        )
+        return
+    }
+    Column(
+        modifier = Modifier
+            .size(42.dp)
+            .clip(CircleShape)
+            .background(
+                if (isActive) MiuixTheme.colorScheme.primary
+                else MiuixTheme.colorScheme.surfaceVariant
+            ),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Text(
+            text = (account.nickname.ifBlank { account.uid }).take(1).ifBlank { "米" },
+            color = if (isActive) MiuixTheme.colorScheme.onPrimary
+            else MiuixTheme.colorScheme.onSurfaceSecondary,
+            style = MiuixTheme.textStyles.title4,
+            modifier = Modifier.padding(top = 9.dp)
         )
     }
 }

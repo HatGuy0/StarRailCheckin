@@ -77,7 +77,7 @@ internal fun DamageCalcCard(d: DetailUi) {
     Column {
         Text(
             text = "伤害计算",
-            fontSize = 13.sp,
+            style = MiuixTheme.textStyles.footnote1,
             fontWeight = FontWeight.Medium,
             color = MiuixTheme.colorScheme.onBackground,
             modifier = Modifier.padding(start = 2.dp, end = 2.dp, bottom = 6.dp)

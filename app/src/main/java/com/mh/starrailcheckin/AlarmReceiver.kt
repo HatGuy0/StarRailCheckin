@@ -12,6 +12,7 @@ import com.mh.starrailcheckin.network.MicaApi
 import com.mh.starrailcheckin.util.AlarmHelper
 import com.mh.starrailcheckin.util.BackgroundRunGuard
 import com.mh.starrailcheckin.util.CheckinHelper
+import com.mh.starrailcheckin.util.CheckinRemindMonitor
 import com.mh.starrailcheckin.util.CookieHealthMonitor
 import com.mh.starrailcheckin.util.GameUsage
 import com.mh.starrailcheckin.util.KeepAliveHelper
@@ -60,6 +61,8 @@ class AlarmReceiver : BroadcastReceiver() {
                     AlarmHelper.ACTION_PRE_REFRESH -> refreshPlayDays(context)
                     // 方案2：打开游戏 20 分钟后校验游玩天数是否 +1
                     AlarmHelper.ACTION_GAME_OPEN_CHECK -> CheckinHelper.verifyGameOpen(context)
+                    // 打卡提醒补推复查：30 分钟后判断今日是否已打卡，未成功才转发提醒
+                    AlarmHelper.ACTION_CHECKIN_REMIND -> CheckinRemindMonitor.recheck(context)
                     // 周期兜底闹钟：驱动签到 / 便笺 / Cookie 联网检查，跑完自排下一轮
                     AlarmHelper.ACTION_PERIODIC_TASKS -> runPeriodicTasks(context)
                     // 凌晨基准固化：刷新游玩天数作为今日打卡基准，失败按阶段重试
@@ -204,6 +207,7 @@ class AlarmReceiver : BroadcastReceiver() {
         Prefs.setTodayChecked(context, false)
         val why = if (scheme == 2) "方案2：游玩天数未增加" else "方案1：今日未打开游戏"
         LogHelper.i("Alarm", "$why，拉起提醒弹窗")
+        Prefs.incRemindFire(context)
 
         // 1) 先启动前台保活服务，获取"后台启动 Activity"系统豁免
         runCatching { ensureKeepAliveService(context) }
@@ -218,6 +222,9 @@ class AlarmReceiver : BroadcastReceiver() {
         // 3) 2 分钟后兜底重试（若仍未标记「今日已提醒」会自动补弹）
         runCatching { AlarmHelper.scheduleRetry(context) }
             .onFailure { LogHelper.e("Alarm", "兜底重试注册失败", it) }
+        // 4) 30 分钟后复查今日是否已打卡，未成功则转发打卡提醒（到点再判，成功即作废）
+        runCatching { AlarmHelper.scheduleCheckinRemind(context) }
+            .onFailure { LogHelper.e("Alarm", "打卡提醒复查注册失败", it) }
     }
 
     /**
@@ -246,7 +253,8 @@ class AlarmReceiver : BroadcastReceiver() {
             AlarmHelper.ACTION_PERIODIC_TASKS,
             AlarmHelper.ACTION_BASELINE_REFRESH,
             AlarmHelper.ACTION_PRE_REFRESH,
-            AlarmHelper.ACTION_GAME_OPEN_CHECK
+            AlarmHelper.ACTION_GAME_OPEN_CHECK,
+            AlarmHelper.ACTION_CHECKIN_REMIND
         )
     }
 }

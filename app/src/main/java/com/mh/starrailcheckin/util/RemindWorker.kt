@@ -91,9 +91,11 @@ class RemindWorker(appContext: Context, params: WorkerParameters) : CoroutineWor
         }
 
         return if (failure != null) {
+            Prefs.setTaskError(ctx, Prefs.TASK_REMIND, failure.message ?: failure.javaClass.simpleName)
             LogHelper.e("Worker", "打卡自检周期任务失败，安排退避重试", failure)
             Result.retry()
         } else {
+            Prefs.clearTaskError(ctx, Prefs.TASK_REMIND)
             LogHelper.i("Worker", "打卡自检周期任务完成")
             Result.success()
         }
@@ -121,7 +123,7 @@ class RemindWorker(appContext: Context, params: WorkerParameters) : CoroutineWor
             AlarmHelper.ensurePeriodicTasksAlarm(context)
             // 凌晨基准固化闹钟自检（3:50/3:55/3:59）
             AlarmHelper.ensureBaselineAlarm(context)
-            LogHelper.i("Worker", "全部后台周期任务已调度（Remind/体力 15min，签到/Cookie 60min）")
+            LogHelper.i("Worker", "全部后台周期任务已调度（Remind 15min；签到/体力/Cookie 60min）")
         }
     }
 }

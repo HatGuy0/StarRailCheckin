@@ -18,6 +18,13 @@ import java.net.UnknownHostException
  */
 object UiError {
 
+    /** 登录态失效码：Cookie 过期 / 未被接口接受，需重新登录（区别于风控码）。 */
+    private val AUTH_EXPIRED_CODES = setOf(-100, -101, 10001)
+
+    /** 是否为登录态失效（Cookie 过期/未接受），用于在错误态提供「重新登录」入口。 */
+    fun isAuthExpired(e: Throwable?): Boolean =
+        e is MicaException && e.retcode in AUTH_EXPIRED_CODES
+
     fun message(e: Throwable, fallback: String = "操作失败，请稍后重试"): String = when (e) {
         is MicaException -> MicaApi.retcodeMessage(e.retcode).ifBlank { e.message ?: fallback }
         is UnknownHostException, is SocketTimeoutException -> "网络异常，请检查网络后重试"

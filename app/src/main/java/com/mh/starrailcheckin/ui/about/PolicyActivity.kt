@@ -3,6 +3,7 @@ package com.mh.starrailcheckin.ui.about
 import android.os.Bundle
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -11,6 +12,8 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.ui.Alignment
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
@@ -18,21 +21,18 @@ import androidx.compose.ui.Modifier
 import androidx.appcompat.app.AppCompatActivity
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.mh.starrailcheckin.R
+import com.mh.starrailcheckin.ui.glass.GlassTopBarHost
+import com.mh.starrailcheckin.ui.adaptive.AdaptiveLayout
 import com.mh.starrailcheckin.ui.components.AppCard
 import com.mh.starrailcheckin.ui.components.NavEventOwnerHost
-import com.mh.starrailcheckin.ui.theme.DarkBackgroundGradient
-import com.mh.starrailcheckin.ui.theme.LightBackgroundGradient
+import com.mh.starrailcheckin.ui.theme.appBackgroundGradient
 import com.mh.starrailcheckin.ui.theme.LocalAppDarkTheme
 import com.mh.starrailcheckin.ui.theme.StarRailCheckinTheme
-import top.yukonga.miuix.kmp.basic.Icon
-import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.Scaffold
 import top.yukonga.miuix.kmp.basic.Text
-import top.yukonga.miuix.kmp.basic.TopAppBar
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 /** 隐私政策 / 用户协议通用二级页。 */
@@ -185,34 +185,30 @@ private val agreementSections = listOf(
 )
 
 @Composable
-private fun PolicyScreen(type: String, onBack: () -> Unit) {
+internal fun PolicyScreen(type: String, onBack: () -> Unit) {
     val dark = LocalAppDarkTheme.current
     val isPrivacy = type == PolicyActivity.TYPE_PRIVACY
     val title = if (isPrivacy) "隐私政策" else "用户协议"
     val sections = if (isPrivacy) privacySections else agreementSections
 
+    GlassTopBarHost(
+        title = title,
+        onBack = onBack,
+    ) { _ ->
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(Brush.verticalGradient(if (dark) DarkBackgroundGradient else LightBackgroundGradient))
+            .background(Brush.verticalGradient(appBackgroundGradient(dark)))
             .navigationBarsPadding()
-            .verticalScroll(rememberScrollState())
     ) {
-        TopAppBar(
-            title = title,
-            color = Color.Transparent,
-            navigationIcon = {
-                IconButton(onClick = onBack) {
-                    Icon(
-                        painter = painterResource(R.drawable.ic_back),
-                        contentDescription = "返回",
-                        tint = MiuixTheme.colorScheme.onBackground
-                    )
-                }
-            }
-        )
 
-        Column(modifier = Modifier.padding(horizontal = 16.dp)) {
+        Box(Modifier.fillMaxWidth()) {
+        Column(
+            modifier = Modifier
+                .widthIn(max = AdaptiveLayout.NARROW_MAX_WIDTH_DP.dp)
+                .align(Alignment.Center)
+                .padding(horizontal = 16.dp)
+        ) {
         Spacer(modifier = Modifier.height(16.dp))
 
         AppCard(modifier = Modifier.fillMaxWidth()) {
@@ -242,5 +238,7 @@ private fun PolicyScreen(type: String, onBack: () -> Unit) {
             }
         }
         }
+        }
+    }
     }
 }

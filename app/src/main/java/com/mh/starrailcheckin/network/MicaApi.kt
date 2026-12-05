@@ -157,9 +157,9 @@ object MicaApi {
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
 
     /** 米游社 2.117.0 内置 WebView 的真实 App 版本，游戏记录接口按此版本上报 */
-    private const val UA_APP_VERSION = "2.117.0"
-    private const val H5_TOOL_VERSION = "v4.7.1"
-    private const val H5_PAGE = "v4.7.1_#/rpg"
+    private const val UA_APP_VERSION = "2.118.1"
+    private const val H5_TOOL_VERSION = "v4.7.2"
+    private const val H5_PAGE = "v4.7.2_#/rpg"
     private const val H5_CHROME_VERSION = "156.0.8078.47"
 
     private val UA_APP: String
@@ -339,15 +339,24 @@ object MicaApi {
         return (hasId && hasToken) || (hasId && hasTicket)
     }
 
-    /** 全局合法 device_id：脏数据回退到稳定 UUID 并写回 Prefs。 */
+    /** 全局合法 device_id：脏数据回退到稳定 UUID 并写回；id 变更时清旧自动 fp，避免 id↔fp 解绑。 */
     private fun safeDeviceId(context: Context): String {
+        // 手动绑定的抓包 device_id 以用户为准：服务端只认它与 x-rpc-device_fp 的配对，
+        // 这里跳过格式校验，避免把绑定值当脏数据重建并连带清掉已绑定的 fp。
+        Prefs.boundDeviceId(context).takeIf { it.isNotBlank() }?.let { return it }
         val id = Prefs.deviceId(context).trim()
         val uuidRegex = Regex(
             "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
         )
         if (uuidRegex.matches(id)) return id
         val fresh = java.util.UUID.randomUUID().toString()
-        runCatching { Prefs.sp(context).edit().putString("device_id", fresh).apply() }
+        runCatching {
+            Prefs.sp(context).edit()
+                .putString("device_id", fresh)
+                // 旧签发 fp 登记在旧 id 上，解绑清除；手动绑定的抓包 fp 不受影响
+                .remove("device_fp")
+                .apply()
+        }
         return fresh
     }
 
@@ -360,8 +369,11 @@ object MicaApi {
         return if (fp.isNotBlank() && !fp.startsWith("{") && fp.length >= 8) fp else ""
     }
 
-    private fun qrDeviceFp(context: Context): String =
-        currentDeviceFp(context).ifBlank { DSAlgorithm.md5(safeDeviceId(context)).take(13) }
+    /**
+     * 扫码/换 token 链路使用的 fp：复用已签发值；未签发时返回空，
+     * 不再用 md5(deviceId) 前 13 位派生串冒充有效指纹（服务端未登记，易被风控识别）。
+     */
+    private fun qrDeviceFp(context: Context): String = currentDeviceFp(context)
 
     /**
      * 调用官方设备指纹接口生成 device_fp，并持久化复用。
@@ -378,24 +390,58 @@ object MicaApi {
         val chars = "0123456789abcdef"
         val random = java.security.SecureRandom()
         val seedFp = (1..13).map { chars[random.nextInt(chars.length)] }.joinToString("")
+        val deviceId = safeDeviceId(context)
+        val bbsDeviceId = Prefs.bbsDeviceId(context)
+        // 环境摘要：供诊断面板核对 platform / UA 口径与标识稳定性（v3=ANDROID_ID 派生，v4=随机兜底）
+        val idVer = deviceId.split("-").getOrNull(2)?.firstOrNull()?.toString() ?: "?"
+        val cookieMap = parseCookie(Prefs.cookie(context))
+        val seedId = cookieMap.entries.firstOrNull { it.key.equals("DEVICEFP_SEED_ID", true) }
+            ?.value?.takeIf { it.isNotBlank() }
+            ?: java.util.UUID.randomUUID().toString().lowercase(Locale.US)
+        val seedTime = cookieMap.entries.firstOrNull { it.key.equals("DEVICEFP_SEED_TIME", true) }
+            ?.value?.takeIf { it.isNotBlank() }
+            ?: System.currentTimeMillis().toString()
+        val seedSource = if (cookieMap.keys.any { it.equals("DEVICEFP_SEED_ID", true) }) "cookie" else "random"
+        // 用户粘贴过设备环境（云仔等工具导出的 JSON）时以它为准：真实 oaid / fingerprint
+        // 才能签出与官方会话同环境的指纹，缺 oaid 的指纹会被记录域拒绝。
+        val env = runCatching { JSONObject(Prefs.deviceEnv(context)) }.getOrNull()
+        val envOaid = env?.optString("oaid", "") ?: ""
+        val envModel = env?.optString("deviceModel", "") ?: ""
+        val envOsVersion = env?.optString("androidVersion", "") ?: ""
+        val envFingerprint = env?.optString("deviceFingerprint", "") ?: ""
+        val envDevice = env?.optString("deviceName", "") ?: ""
+        val envBoard = env?.optString("deviceBoard", "") ?: ""
+        val envProduct = env?.optString("deviceProduct", "") ?: ""
+        val envSummary = "platform=2 app=bbs_cn UA=APP idVer=$idVer seed=$seedSource " +
+            "oaid=${if (envOaid.isNotBlank()) "set" else "empty"}"
         val payload = JSONObject().apply {
-            put("device_id", safeDeviceId(context))
+            put("device_id", deviceId)
             put("device_fp", seedFp)
-            put("seed_id", java.util.UUID.randomUUID().toString().lowercase(Locale.US))
-            put("seed_time", System.currentTimeMillis().toString())
+            put("seed_id", seedId)
+            put("seed_time", seedTime)
             put("platform", "2")
             put("app_name", "bbs_cn")
             put(
                 "ext_fields",
                 JSONObject().apply {
-                    put("oaid", "")
-                    put("board", Build.BOARD)
+                    put("oaid", envOaid)
+                    put("board", envBoard.ifBlank { Build.BOARD })
+                    put("brand", Build.BRAND)
+                    put("model", envModel.ifBlank { Build.MODEL })
+                    put("device", envDevice.ifBlank { Build.DEVICE })
+                    put("product", envProduct.ifBlank { Build.PRODUCT })
+                    put("fingerprint", envFingerprint.ifBlank { Build.FINGERPRINT })
+                    put("os", Build.VERSION.SDK_INT)
+                    put("os_version", envOsVersion.ifBlank { Build.VERSION.RELEASE })
+                    // getFp 的 ext_fields 必须带 userAgent，且要与后续请求头 UA 一致，
+                    // 否则签出的指纹与请求 UA 对不上，游戏记录域会直接拒绝（10041）。
+                    put("userAgent", UA_APP)
                 }.toString()
             )
-            put("bbs_device_id", java.util.UUID.randomUUID().toString().lowercase(Locale.US))
+            put("bbs_device_id", bbsDeviceId)
         }
         val headers = Headers.Builder()
-            .add("User-Agent", UA_WEB)
+            .add("User-Agent", UA_APP)
             .add("Accept", "application/json")
             .add("Content-Type", JSON_TYPE.toString())
             .build()
@@ -408,9 +454,11 @@ object MicaApi {
         if (fp.isBlank()) {
             val msg = data?.optString("msg", "").orEmpty()
                 .ifBlank { json.optString("message", "") }
+            Prefs.setFpLastResult(context, ok = false, code = code, msg = msg, env = envSummary)
             throw MicaException(code, "设备指纹生成失败（code=$code）${if (msg.isBlank()) "" else "：$msg"}")
         }
         Prefs.setDeviceFp(context, fp)
+        Prefs.setFpLastResult(context, ok = true, code = code, msg = "ok", env = envSummary)
         LogHelper.i("Mica", "设备指纹已生成并保存")
         return fp
     }
@@ -433,6 +481,10 @@ object MicaApi {
             .onFailure {
                 lastFpAttemptFailed = true
                 LogHelper.w("Mica", "设备指纹生成失败：${it.message ?: it.javaClass.simpleName}")
+                Prefs.setFpLastResult(
+                    context, ok = false, code = -1,
+                    msg = it.message ?: it.javaClass.simpleName
+                )
             }
             .getOrDefault("")
     }
@@ -521,6 +573,8 @@ object MicaApi {
         b.add("x-rpc-platform", if (h5) "5" else "android")
         if (!h5) b.add("x-rpc-channel", "miyousheluodi")
         b.add("x-rpc-sys_version", Build.VERSION.RELEASE)
+        // 官方网页会话在 Cookie 里登记了 DEVICEFP / _MHYUUID，请求头必须沿用同一套，
+        // 否则服务端按“登录设备 ≠ 请求设备”拒绝（10041）。
         b.add("x-rpc-device_id", safeDeviceId(context))
         b.add("x-rpc-device_name", if (h5) h5DeviceName() else "${Build.BRAND} ${Build.MODEL}")
         if (!h5) {
@@ -529,6 +583,7 @@ object MicaApi {
         }
         if (h5) {
             b.add("x-rpc-page", H5_PAGE)
+            b.add("x-rpc-tool_verison", H5_TOOL_VERSION)
             b.add("x-rpc-tool_version", H5_TOOL_VERSION)
         }
         b.add("X-Requested-With", "com.mihoyo.hyperion")
@@ -612,13 +667,13 @@ object MicaApi {
             .add("x-rpc-client_type", CLIENT_TYPE_QR)
             .add("x-rpc-game_biz", "bbs_cn")
             .add("x-rpc-device_id", qrDeviceId(context))
-            .add("x-rpc-device_fp", qrDeviceFp(context))
             .add("x-rpc-sdk_version", "2.31.0")
             .add("x-rpc-source", "v2.webLogin")
             .add("x-rpc-device_model", "Firefox%20131.0")
             .add("x-rpc-device_name", "Firefox")
             .add("Origin", ApiHosts.USER_MIYOUSHE)
             .add("Referer", "${ApiHosts.USER_MIYOUSHE}/")
+        qrDeviceFp(context).takeIf { it.isNotBlank() }?.let { b.add("x-rpc-device_fp", it) }
         if (qrSessionCookie.isNotBlank()) b.add("Cookie", qrSessionCookie)
         return b.build()
     }
@@ -809,13 +864,14 @@ object MicaApi {
         if (!stoken.startsWith("v2_")) {
             try {
                 val url = "${PASSPORT_HOSTS[0]}/account/ma-cn-session/app/getTokenBySToken"
+                val fp = qrDeviceFp(context)
                 val headers = Headers.Builder()
                     .add("User-Agent", UA_APP)
                     .add("Accept", "application/json")
                     .add("x-rpc-app_id", PASSENGER_APP_ID)
                     .add("x-rpc-client_type", CLIENT_TYPE_APP)
                     .add("x-rpc-device_id", safeDeviceId(context))
-                    .add("x-rpc-device_fp", qrDeviceFp(context))
+                    .apply { if (fp.isNotBlank()) add("x-rpc-device_fp", fp) }
                     .add("Cookie", stokenCookie())
                     .build()
                 val resp = execute(
@@ -1320,8 +1376,8 @@ object MicaApi {
                 }
             }
 
-            // 2) App 端兜底
-            if (!authFailed) {
+            // 2) App 端兜底：client_type=2 只认 SToken + UID，无 stoken 时必然 10041，直接跳过
+            if (!authFailed && cookieSupportsAutoRenew(Prefs.cookie(context))) {
                 for (host in RECORD_HOSTS) {
                     if (authFailed) break
                     for (path in paths) {
@@ -1449,8 +1505,8 @@ object MicaApi {
                     if (code in AUTH_ERROR_CODES) { authFailed = true; break }
                 } catch (e: Throwable) { last = e }
             }
-            // 2) App 端兜底
-            if (!authFailed) {
+            // 2) App 端兜底：client_type=2 只认 SToken + UID，无 stoken 时必然 10041，直接跳过
+            if (!authFailed && cookieSupportsAutoRenew(Prefs.cookie(context))) {
                 for (host in RECORD_HOSTS) {
                     if (authFailed) break
                     try {
@@ -1754,14 +1810,17 @@ object MicaApi {
         // 1) 网页端优先：与官方 App 内置 WebView 的真实请求一致
         for (host in RECORD_HOSTS) {
             try {
+                val webCookieValue = webCookie(context)
+                val headers = webHeaders(
+                    context, query, "", webCookieValue,
+                    version = VERSION_WEB_RECORD,
+                    salt = DSAlgorithm.SALT_4X,
+                    h5 = true
+                )
+                logRecordDiag(context, "index(web)", headers, webCookieValue)
                 val resp = httpGet(
                     "$host/game_record/app/hkrpg/api/index?$query",
-                    webHeaders(
-                        context, query, "", webCookie(context),
-                        version = VERSION_WEB_RECORD,
-                        salt = DSAlgorithm.SALT_4X,
-                        h5 = true
-                    )
+                    headers
                 )
                 parse(jsonOrThrow(resp, "游玩天数"), "web")?.let { merge(it) }
             } catch (e: Throwable) {
@@ -1769,16 +1828,18 @@ object MicaApi {
             }
         }
 
-        // 2) App 端兜底：与网页结果按字段取最大值，补齐精简响应里缺失的成就/角色/战利品数
-        for (host in RECORD_HOSTS) {
-            try {
-                val resp = httpGet(
-                    "$host/game_record/app/hkrpg/api/index?$query",
-                    appHeaders(context, query, "", fullCookie(context))
-                )
-                parse(jsonOrThrow(resp, "游玩天数"), "app")?.let { merge(it) }
-            } catch (e: Throwable) {
-                last = e
+        // 2) App 端兜底：client_type=2 只认 SToken + UID，没有 stoken 时发出去必然 10041，直接跳过
+        if (cookieSupportsAutoRenew(Prefs.cookie(context))) {
+            for (host in RECORD_HOSTS) {
+                try {
+                    val resp = httpGet(
+                        "$host/game_record/app/hkrpg/api/index?$query",
+                        appHeaders(context, query, "", fullCookie(context))
+                    )
+                    parse(jsonOrThrow(resp, "游玩天数"), "app")?.let { merge(it) }
+                } catch (e: Throwable) {
+                    last = e
+                }
             }
         }
 
@@ -2569,7 +2630,8 @@ object MicaApi {
         -10001 -> "请求头校验失败（-10001）"
         10001 -> "Cookie 未被接口接受，请重新登录"
         1008 -> "星铁 UID/服务器与 Cookie 不匹配"
-        10041, 10045 -> "米游社接口触发风控或安全验证（$retcode），请稍后重试；这不等于 Cookie 已失效"
+        10041 -> "请求未被游戏记录接口接受（10041）：多为登录态或请求头校验未通过，不等同于指纹错误；如已登录仍出现请导出日志排查"
+        10045 -> "设备指纹未被接口接受（10045），请重新签发设备指纹后重试"
         1034 -> "请求触发验证码，请稍后再试"
         -199 -> "请求被拦截（-199），请确认设备信息"
         -1 -> "米游社接口错误（-1）"
@@ -2607,6 +2669,7 @@ object MicaApi {
      */
     fun fetchStamina(context: Context): StaminaInfo {
         val (uid, region) = requireRole(context)
+        runCatching { ensureDeviceFp(context) }
 
         val now = System.currentTimeMillis()
         val elapsed = now - lastStaminaQueryTime
@@ -2635,6 +2698,17 @@ object MicaApi {
             ?: MicaException(-1, lastErr?.message ?: "开拓力查询失败"))
     }
 
+    /** 记录游戏记录接口的请求头键名与 Cookie 键名（只记键、不记值），用于定位 10041。 */
+    private fun logRecordDiag(context: Context, tag: String, headers: Headers, cookie: String) {
+        val fp = currentDeviceFp(context)
+        LogHelper.i(
+            "Mica",
+            "$tag 诊断 headerKeys=${headers.names().joinToString("|")} " +
+                "cookieKeys=${parseCookie(cookie).keys.joinToString("|")} " +
+                "deviceId=${safeDeviceId(context).take(8)}… fp=${fp.take(6)}…(len=${fp.length})"
+        )
+    }
+
     private fun tryNoteWeb(context: Context, host: String, query: String, cookie: String): StaminaInfo {
         if (cookie.isBlank()) throw MicaException(10041, "Cookie 为空")
         val url = "$host/game_record/app/hkrpg/api/note?$query"
@@ -2644,6 +2718,7 @@ object MicaApi {
             salt = DSAlgorithm.SALT_4X,
             h5 = true
         )
+        logRecordDiag(context, "note(web)", headers, cookie)
         val resp = httpGet(url, headers)
         LogHelper.i("Mica", "note(web) host=${host.substringAfter("://").substringBefore("/")} body=${resp.raw.take(180)}")
         return parseNoteResponse(resp)

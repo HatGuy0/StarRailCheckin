@@ -1,5 +1,9 @@
 package com.mh.starrailcheckin.ui.home
 
+import com.mh.starrailcheckin.ui.components.snack
+import com.mh.starrailcheckin.ui.glass.GlassDialogBody
+import com.mh.starrailcheckin.ui.glass.GlassDialogButtonRow
+import com.mh.starrailcheckin.ui.glass.GlassDialog
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -13,9 +17,11 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import top.yukonga.miuix.kmp.basic.verticalScrollBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -25,6 +31,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import com.mh.starrailcheckin.ui.navigation.AppRoute
+import com.mh.starrailcheckin.ui.adaptive.AdaptiveLayout
 import com.mh.starrailcheckin.ui.components.DialogButtonRow
 import top.yukonga.miuix.kmp.overlay.OverlayDialog
 import androidx.compose.ui.Alignment
@@ -53,7 +61,10 @@ import com.mh.starrailcheckin.ui.theme.LocalSuccessColor
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 @Composable
-fun HomeScreen(modifier: Modifier = Modifier) {
+fun HomeScreen(
+    modifier: Modifier = Modifier,
+    onNavigate: (AppRoute) -> Unit = {}
+) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
@@ -156,10 +167,16 @@ fun HomeScreen(modifier: Modifier = Modifier) {
     val minutes = TimeUnit.MILLISECONDS.toMinutes(remainingTime) % 60
     val seconds = TimeUnit.MILLISECONDS.toSeconds(remainingTime) % 60
 
+    val pageScroll = rememberScrollState()
+
+    Box(modifier.fillMaxWidth()) {
     Column(
-        modifier = modifier
+        modifier = Modifier
             .fillMaxSize()
-            .verticalScroll(rememberScrollState())
+            .widthIn(max = AdaptiveLayout.FEED_MAX_WIDTH_DP.dp)
+            .align(Alignment.Center)
+            .verticalScroll(pageScroll)
+            .verticalScrollBar(pageScroll)
             .padding(16.dp)
             .padding(bottom = 88.dp)
     ) {
@@ -295,7 +312,7 @@ fun HomeScreen(modifier: Modifier = Modifier) {
                         .background(MiuixTheme.colorScheme.primaryContainer)
                         .clickable {
                             val ok = GameLauncher.launchGame(context)
-                            if (!ok) Toast.makeText(context, "未找到已安装的游戏", Toast.LENGTH_SHORT).show()
+                            if (!ok) snack(context, "未找到已安装的游戏")
                         }
                         .padding(16.dp),
                     contentAlignment = Alignment.Center
@@ -312,22 +329,19 @@ fun HomeScreen(modifier: Modifier = Modifier) {
         Spacer(modifier = Modifier.height(16.dp))
 
         // 公告 / 活动卡片
-        AnnounceCard()
+        AnnounceCard(onNavigate = onNavigate)
+    }
     }
 
     // 权限缺失主动引导弹窗（Miuix OverlayDialog）
     permTip?.let { tip ->
-        OverlayDialog(
+        GlassDialog(
             show = true,
             title = tip.first,
             onDismissRequest = { permTip = null },
             content = {
-                Text(
-                    text = tip.second,
-                    style = MiuixTheme.textStyles.body2,
-                    color = MiuixTheme.colorScheme.onSurfaceSecondary
-                )
-                DialogButtonRow(
+                GlassDialogBody(text = tip.second)
+                GlassDialogButtonRow(
                     confirmText = "去开启",
                     onConfirm = {
                         tip.third.invoke(context)

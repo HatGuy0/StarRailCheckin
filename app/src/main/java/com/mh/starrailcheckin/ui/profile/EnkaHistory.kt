@@ -85,5 +85,15 @@ object EnkaHistory {
         writeAll(ctx, out)
     }
 
+    /** 批量删除多条快照（index 为 list() 返回的当前序号）。 */
+    fun deleteIndices(ctx: Context, indices: Collection<Int>) {
+        val drop = indices.toSet()
+        if (drop.isEmpty()) return
+        val arr = readAll(ctx)
+        val out = JSONArray()
+        for (i in 0 until arr.length()) if (i !in drop) arr.optJSONObject(i)?.let { out.put(it) }
+        writeAll(ctx, out)
+    }
+
     fun clear(ctx: Context) = writeAll(ctx, JSONArray())
 }

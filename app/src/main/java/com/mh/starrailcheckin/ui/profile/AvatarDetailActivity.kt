@@ -1,5 +1,14 @@
+@file:OptIn(top.yukonga.miuix.kmp.interfaces.ExperimentalScrollBarApi::class)
+
 package com.mh.starrailcheckin.ui.profile
 
+import com.mh.starrailcheckin.ui.components.snack
+import com.mh.starrailcheckin.ui.glass.GlassFixedTopBarHost
+import com.mh.starrailcheckin.ui.glass.longFadeBandBrush
+import com.mh.starrailcheckin.ui.theme.AppSymbols
+import top.yukonga.miuix.kmp.basic.Icon
+import top.yukonga.miuix.kmp.glass.GlassIconButton
+import top.yukonga.miuix.kmp.glass.GlassTopAppBarDefaults
 import android.app.Activity
 import android.content.Context
 import android.content.Intent
@@ -35,6 +44,10 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import com.mh.starrailcheckin.ui.glass.GlassDialog
+import com.mh.starrailcheckin.ui.glass.GlassDialogButtonRow
+import com.mh.starrailcheckin.ui.glass.GlassDialogPillButton
+import com.mh.starrailcheckin.ui.glass.GlassActivityShell
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
@@ -64,30 +77,33 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.view.WindowInsetsControllerCompat
 import com.mh.starrailcheckin.R
+import com.mh.starrailcheckin.ui.glass.GlassPage
+import com.mh.starrailcheckin.ui.glass.PageWallpaper
+import com.mh.starrailcheckin.ui.glass.PageScrims
+import com.mh.starrailcheckin.ui.glass.GlassPanel
+import com.mh.starrailcheckin.ui.components.AsyncImageView
 import com.mh.starrailcheckin.ui.components.ErrorState
 import com.mh.starrailcheckin.ui.components.LoadingState
 import com.mh.starrailcheckin.ui.components.NavEventOwnerHost
 import com.mh.starrailcheckin.network.MicaApi
-import com.mh.starrailcheckin.ui.theme.DarkBackgroundGradient
-import com.mh.starrailcheckin.ui.theme.LightBackgroundGradient
 import com.mh.starrailcheckin.ui.theme.LocalAppDarkTheme
 import com.mh.starrailcheckin.ui.theme.LocalSuccessColor
 import com.mh.starrailcheckin.ui.theme.StarRailCheckinTheme
+import com.mh.starrailcheckin.ui.glass.GlassDialogField
 import com.mh.starrailcheckin.util.LogHelper
 import com.mh.starrailcheckin.util.Prefs
 import com.mh.starrailcheckin.util.UiError
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
-import top.yukonga.miuix.kmp.basic.Icon
-import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.Scaffold
 import top.yukonga.miuix.kmp.basic.Switch
+import top.yukonga.miuix.kmp.basic.HorizontalDivider
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.basic.TextField
-import top.yukonga.miuix.kmp.overlay.OverlayDialog
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import java.io.File
 import java.io.FileOutputStream
@@ -95,6 +111,9 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import kotlin.math.abs
+import top.yukonga.miuix.kmp.basic.ScrollBarDefaults
+import top.yukonga.miuix.kmp.basic.verticalScrollBar
+import androidx.compose.foundation.lazy.rememberLazyListState
 
 /**
  * 全角色面板 —— 单角色详情页（数据源：米游社官方接口）。
@@ -112,11 +131,13 @@ class AvatarDetailActivity : AppCompatActivity() {
         setContent {
             NavEventOwnerHost {
                 StarRailCheckinTheme {
+                    GlassActivityShell {
                     Scaffold(
                         containerColor = Color.Transparent,
                         contentWindowInsets = WindowInsets(0, 0, 0, 0)
                     ) {
                         AvatarDetailScreen(avatarId = avatarId, onBack = { finish() })
+                    }
                     }
                 }
             }
@@ -920,13 +941,15 @@ private fun parseRelic(o: JSONObject, charName: String, baseMap: Map<String, Dou
 // ==================== 页面 ====================
 
 @Composable
-private fun AvatarDetailScreen(avatarId: Int, onBack: () -> Unit) {
+internal fun AvatarDetailScreen(avatarId: Int, onBack: () -> Unit) {
+    // 整页强制深色：官方玻璃顶栏取深色带（surface）、标题/图标走白字，
+    // 状态栏图标同步切浅色，不再依赖系统深浅色，避免浅色主题下黑字压深壁纸。
+    StarRailCheckinTheme(darkTheme = false, forceDark = true) {
     val context = LocalContext.current
-    val dark = LocalAppDarkTheme.current
     val view = LocalView.current
     SideEffect {
         val window = (view.context as? Activity)?.window ?: return@SideEffect
-        WindowInsetsControllerCompat(window, view).isAppearanceLightStatusBars = !dark
+        WindowInsetsControllerCompat(window, view).isAppearanceLightStatusBars = false
     }
 
     var data by remember { mutableStateOf<DetailUi?>(null) }
@@ -945,65 +968,73 @@ private fun AvatarDetailScreen(avatarId: Int, onBack: () -> Unit) {
         loading = false
     }
 
-    Box(
-        Modifier
-            .fillMaxSize()
-            .background(Brush.verticalGradient(if (dark) DarkBackgroundGradient else LightBackgroundGradient))
-    ) {
-        Column(Modifier.fillMaxSize().statusBarsPadding()) {
-            Row(
-                Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 8.dp, vertical = 4.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                IconButton(onClick = onBack) {
+    val bgPainter = painterResource(R.drawable.enka_bg)
+    GlassPage(background = { PageWallpaper(resId = R.drawable.enka_bg, scrim = PageScrims.Detail) }) {
+    GlassFixedTopBarHost(
+        title = data?.name ?: "角色详情",
+        onBack = onBack,
+        modifier = Modifier.fillMaxSize(),
+        // 壁纸只画进顶栏录制层的底层（DrawScope），不进页面组合层，避免盖掉卡片玻璃的着色器输出
+        backgroundUnderlay = { with(bgPainter) { draw(size) } },
+        // 长渐变底带：官方默认带只铺顶栏底部 46dp、alpha 速降，固定带页面上就是一条硬边
+        bandBrush = longFadeBandBrush(MiuixTheme.colorScheme.surface),
+        actions = {
+            if (data != null) {
+                GlassIconButton(
+                    onClick = { showShare = true },
+                    size = GlassTopAppBarDefaults.ButtonSize
+                ) {
                     Icon(
-                        painter = painterResource(R.drawable.ic_back),
-                        contentDescription = "返回",
-                        tint = MiuixTheme.colorScheme.onBackground
+                        imageVector = AppSymbols.share,
+                        contentDescription = "分享",
+                        tint = MiuixTheme.colorScheme.onSurface,
+                        modifier = Modifier.size(20.dp)
                     )
                 }
-                Spacer(Modifier.width(4.dp))
-                Text(
-                    text = data?.name ?: "角色详情",
-                    fontSize = 16.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = MiuixTheme.colorScheme.onBackground,
-                    modifier = Modifier.weight(1f),
-                    textAlign = TextAlign.Center,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                if (data != null) {
-                    TextButton(text = "分享", onClick = { showShare = true })
-                    Spacer(Modifier.width(4.dp))
-                }
-                TextButton(text = "刷新", onClick = { reload++ })
+                Spacer(Modifier.width(8.dp))
             }
-
-            when {
-                loading && data == null -> LoadingState(modifier = Modifier.fillMaxSize())
-                error != null && data == null -> ErrorState(
+            GlassIconButton(
+                onClick = { reload++ },
+                size = GlassTopAppBarDefaults.ButtonSize
+            ) {
+                Icon(
+                    imageVector = AppSymbols.refresh,
+                    contentDescription = "刷新",
+                    tint = MiuixTheme.colorScheme.onSurface,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
+        }
+    ) { topInset ->
+        // 内容从 y=0 铺满、把 topInset 做成列表顶部留白：滚动时卡片会穿进顶栏下方，
+        // 顶栏那段渐变模糊才有东西可糊（跟其它页一样的观感）
+        when {
+            loading && data == null -> Box(Modifier.fillMaxSize().padding(top = topInset)) {
+                LoadingState(modifier = Modifier.fillMaxSize())
+            }
+            error != null && data == null -> Box(Modifier.fillMaxSize().padding(top = topInset)) {
+                ErrorState(
                     message = error ?: "加载失败",
                     hint = "点右上角刷新重试",
                     modifier = Modifier.fillMaxSize()
                 )
-                data != null -> data?.let { DetailContent(it) }
             }
+            data != null -> data?.let { DetailContent(it, topInset) }
+        }
 
-            data?.let { d ->
-                if (showShare) {
-                    ShareCardDialog(
-                        d = d,
-                        onDismiss = { showShare = false }
-                    ) { opts ->
-                        showShare = false
-                        exportCharacterCard(context, d, opts)
-                    }
+        data?.let { d ->
+            if (showShare) {
+                ShareCardDialog(
+                    d = d,
+                    onDismiss = { showShare = false }
+                ) { opts ->
+                    showShare = false
+                    exportCharacterCard(context, d, opts)
                 }
             }
         }
+    }
+    }
     }
 }
 
@@ -1020,15 +1051,15 @@ private fun ShareCardDialog(
     var showRelics by remember { mutableStateOf(Prefs.shareShowRelics(context)) }
     var showScore by remember { mutableStateOf(Prefs.shareShowScore(context)) }
 
-    OverlayDialog(
+    GlassDialog(
         show = true,
         title = "分享配装图",
         onDismissRequest = onDismiss,
         content = {
-            TextField(
+            GlassDialogField(
                 value = caption,
                 onValueChange = { caption = it.take(30) },
-                label = "签名文案（可选）",
+                placeholder = "签名文案（可选）",
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth()
             )
@@ -1038,13 +1069,9 @@ private fun ShareCardDialog(
             ShareSwitchRow("显示遗器明细", showRelics) { showRelics = it }
             ShareSwitchRow("显示遗器评分", showScore) { showScore = it }
             Spacer(Modifier.height(12.dp))
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.End
-            ) {
-                TextButton(text = "取消", onClick = onDismiss)
-                Spacer(Modifier.width(8.dp))
-                TextButton(text = "生成并分享", onClick = {
+            GlassDialogButtonRow(
+                confirmText = "生成并分享",
+                onConfirm = {
                     val safeCaption = caption.trim().take(30)
                     Prefs.setShareCaption(context, safeCaption)
                     Prefs.setShareShowUid(context, showUid)
@@ -1060,8 +1087,10 @@ private fun ShareCardDialog(
                             showScore = showScore
                         )
                     )
-                })
-            }
+                },
+                dismissText = "取消",
+                onDismiss = onDismiss
+            )
         }
     )
 }
@@ -1082,11 +1111,19 @@ private fun ShareSwitchRow(label: String, checked: Boolean, onChange: (Boolean) 
 }
 
 private fun exportCharacterCard(context: Context, d: DetailUi, opts: CharacterShareImage.ShareOpts) {
-    Toast.makeText(context, "正在生成配装图…", Toast.LENGTH_SHORT).show()
+    snack(context, "正在生成配装图…")
     Thread {
         try {
             val portrait = EnkaImageLoader.portraitBitmap(context, d.aid)
-            val bmp = CharacterShareImage.create(d, portrait, opts)
+            val lcBitmap = d.lc?.let { EnkaImageLoader.lightConeBitmap(context, it.id) }
+            val sortedRelics = d.relics.sortedBy { it.type }
+            val relicBitmaps = sortedRelics.map {
+                EnkaImageLoader.relicBitmap(context, it.setId, it.type)
+            }
+            val rank = runBlocking {
+                runCatching { RelicLeaderboard.query(d.aid, d.uid, d.totalScore) }.getOrNull()
+            }
+            val bmp = CharacterShareImage.create(d, portrait, lcBitmap, relicBitmaps, rank, opts)
             val dir = File(context.getExternalFilesDir("exports"), "character").apply { mkdirs() }
             val file = File(dir, "character_share_${System.currentTimeMillis()}.png")
             FileOutputStream(file).use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
@@ -1105,17 +1142,32 @@ private fun exportCharacterCard(context: Context, d: DetailUi, opts: CharacterSh
             }
         } catch (e: Exception) {
             (context as? Activity)?.runOnUiThread {
-                Toast.makeText(context, "生成配装图失败：${e.message}", Toast.LENGTH_SHORT).show()
+                snack(context, "生成配装图失败：${e.message}")
             }
         }
     }.start()
 }
 
 @Composable
-private fun DetailContent(d: DetailUi) {
+private fun DetailContent(d: DetailUi, topInset: Dp = 0.dp) {
+    val listState = rememberLazyListState()
     LazyColumn(
-        modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 4.dp, bottom = 24.dp),
+        state = listState,
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScrollBar(
+                listState,
+                colors = ScrollBarDefaults.scrollBarColors(
+                    thumbColor = Color.White.copy(alpha = 0.55f),
+                    trackColor = Color.White.copy(alpha = 0.12f)
+                )
+            ),
+        contentPadding = PaddingValues(
+            start = 12.dp,
+            end = 12.dp,
+            top = topInset + 4.dp,
+            bottom = 24.dp
+        ),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         item { Header(d) }
@@ -1148,7 +1200,7 @@ private fun Header(d: DetailUi) {
     Box(
         Modifier
             .fillMaxWidth()
-            .height(340.dp)
+            .height(376.dp)
             .clip(RoundedCornerShape(14.dp))
             .clipToBounds()
     ) {
@@ -1185,7 +1237,7 @@ private fun Header(d: DetailUi) {
                 Row(verticalAlignment = Alignment.Bottom) {
                     Text(
                         text = d.name,
-                        fontSize = 20.sp,
+                        style = MiuixTheme.textStyles.title3,
                         fontWeight = FontWeight.Bold,
                         color = MiuixTheme.colorScheme.onSurface,
                         maxLines = 1,
@@ -1194,7 +1246,7 @@ private fun Header(d: DetailUi) {
                     Spacer(Modifier.width(5.dp))
                     Text(
                         text = "Lv.${d.level}",
-                        fontSize = 11.sp,
+                        style = MiuixTheme.textStyles.footnote2,
                         fontWeight = FontWeight.Medium,
                         color = MiuixTheme.colorScheme.onSurfaceSecondary
                     )
@@ -1255,7 +1307,7 @@ private fun StatLine(r: StatRow) {
     Row(
         Modifier
             .fillMaxWidth()
-            .height(18.dp),
+            .height(21.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Row(
@@ -1282,20 +1334,23 @@ private fun StatLine(r: StatRow) {
             color = MiuixTheme.colorScheme.onSurface,
             maxLines = 1
         )
-        Spacer(Modifier.width(4.dp))
+        Spacer(Modifier.width(6.dp))
         Column(
-            Modifier.width(46.dp),
-            horizontalAlignment = Alignment.End
+            Modifier.width(58.dp),
+            horizontalAlignment = Alignment.End,
+            verticalArrangement = Arrangement.Center
         ) {
             Text(
                 text = r.base,
-                fontSize = 9.sp,
+                fontSize = 8.5.sp,
+                lineHeight = 11.sp,
                 color = MiuixTheme.colorScheme.onSurfaceSecondary,
                 maxLines = 1
             )
             Text(
                 text = r.bonus,
-                fontSize = 9.sp,
+                fontSize = 8.5.sp,
+                lineHeight = 11.sp,
                 color = if (r.positive) LocalSuccessColor.current else MiuixTheme.colorScheme.error,
                 maxLines = 1
             )
@@ -1412,7 +1467,7 @@ private fun SkillPanel(d: DetailUi) {
                             if (s.icon.isNotBlank()) {
                                 NetworkImage(
                                     key = "skill-${s.icon}",
-                                    load = { iv -> EnkaImageLoader.loadMihomoIcon(ctx, s.icon, iv) },
+                                    load = { iv, onState -> EnkaImageLoader.loadMihomoIcon(ctx, s.icon, iv, onState) },
                                     modifier = Modifier.fillMaxSize().clip(CircleShape)
                                 )
                             }
@@ -1454,7 +1509,7 @@ private fun LightConeCard(lc: LcUi) {
             ) {
                 NetworkImage(
                     key = "lc-${lc.id}",
-                    load = { iv -> EnkaImageLoader.loadLightCone(ctx, lc.id, iv) },
+                    load = { iv, _ -> EnkaImageLoader.loadLightCone(ctx, lc.id, iv) },
                     modifier = Modifier.fillMaxSize()
                 )
             }
@@ -1462,7 +1517,7 @@ private fun LightConeCard(lc: LcUi) {
             Column(Modifier.weight(1f)) {
                 Text(
                     text = lc.name,
-                    fontSize = 14.sp,
+                    style = MiuixTheme.textStyles.body2,
                     fontWeight = FontWeight.Bold,
                     color = MiuixTheme.colorScheme.onSurface,
                     maxLines = 2,
@@ -1556,7 +1611,7 @@ private fun GlobalRankCard(d: DetailUi) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
                 text = "全球遗器排名",
-                fontSize = 13.sp,
+                style = MiuixTheme.textStyles.footnote1,
                 fontWeight = FontWeight.Bold,
                 color = MiuixTheme.colorScheme.onSurface
             )
@@ -1589,7 +1644,7 @@ private fun GlobalRankCard(d: DetailUi) {
                 Row(verticalAlignment = Alignment.Bottom) {
                     Text(
                         text = "第 ${fmtInt(rank.toDouble())} 名",
-                        fontSize = 20.sp,
+                        style = MiuixTheme.textStyles.title3,
                         fontWeight = FontWeight.Bold,
                         color = MiuixTheme.colorScheme.primary
                     )
@@ -1691,13 +1746,13 @@ private fun ScoreBanner(d: DetailUi) {
                 Column {
                     Text(
                         text = d.totalGrade,
-                        fontSize = 11.sp,
+                        style = MiuixTheme.textStyles.footnote2,
                         fontWeight = FontWeight.Bold,
                         color = gradeColor(d.totalGrade)
                     )
                     Text(
                         text = String.format(Locale.US, "%.1f", d.totalScore),
-                        fontSize = 22.sp,
+                        style = MiuixTheme.textStyles.title3,
                         fontWeight = FontWeight.Bold,
                         color = MiuixTheme.colorScheme.onSurface
                     )
@@ -1753,12 +1808,7 @@ private fun ScoreBanner(d: DetailUi) {
         }
         if (d.affixSums.isNotEmpty()) {
             Spacer(Modifier.height(8.dp))
-            Box(
-                Modifier
-                    .fillMaxWidth()
-                    .height(1.dp)
-                    .background(MiuixTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f))
-            )
+            HorizontalDivider(color = MiuixTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f))
             Spacer(Modifier.height(6.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
@@ -1790,7 +1840,7 @@ private fun RelicDetailPanel(relics: List<RelicUi>) {
         ) {
             Text(
                 text = "遗器强化明细",
-                fontSize = 13.sp,
+                style = MiuixTheme.textStyles.footnote1,
                 fontWeight = FontWeight.Medium,
                 color = MiuixTheme.colorScheme.onBackground
             )
@@ -1851,7 +1901,7 @@ private fun RelicCard(r: RelicUi, modifier: Modifier) {
                 ) {
                     NetworkImage(
                         key = "relic-${r.setId}-${r.type}",
-                        load = { iv -> EnkaImageLoader.loadRelic(ctx, r.setId, r.type, iv) },
+                        load = { iv, onState -> EnkaImageLoader.loadRelic(ctx, r.setId, r.type, iv, onState) },
                         modifier = Modifier.fillMaxSize()
                     )
                 }
@@ -1976,7 +2026,7 @@ private fun SetPanel(sets: List<SetUi>) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
                     text = s.name,
-                    fontSize = 11.sp,
+                    style = MiuixTheme.textStyles.footnote2,
                     fontWeight = FontWeight.Medium,
                     color = MiuixTheme.colorScheme.onSurface,
                     maxLines = 1,
@@ -2005,34 +2055,29 @@ private fun SetPanel(sets: List<SetUi>) {
 
 @Composable
 fun Panel(content: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit) {
-    Column(
-        Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(16.dp))
-            .background(MiuixTheme.colorScheme.surfaceContainer)
-            .padding(12.dp),
-        content = content
-    )
+    // 面板统一走玻璃容器：内部属性行保持原色，不叠额外表面色，避免数值对比度下降
+    GlassPanel(
+        modifier = Modifier.fillMaxWidth(),
+        cornerRadius = 16.dp,
+        tint = MiuixTheme.colorScheme.surfaceContainer.copy(alpha = 0.35f)
+    ) {
+        Column(Modifier.fillMaxWidth().padding(12.dp), content = content)
+    }
 }
 
 @Composable
-private fun NetworkImage(key: String, load: (ImageView) -> Unit, modifier: Modifier = Modifier) {
-    AndroidView(
+private fun NetworkImage(
+    key: String,
+    load: (ImageView, (ImageLoadState) -> Unit) -> Unit,
+    modifier: Modifier = Modifier,
+    scaleType: ImageView.ScaleType = ImageView.ScaleType.CENTER_CROP
+) {
+    AsyncImageView(
         modifier = modifier,
-        factory = { ctx ->
-            ImageView(ctx).apply {
-                scaleType = ImageView.ScaleType.CENTER_CROP
-                layoutParams = ViewGroup.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT,
-                    ViewGroup.LayoutParams.MATCH_PARENT
-                )
-            }
-        },
-        update = { iv ->
-            if (iv.tag != key) {
-                iv.tag = key
-                load(iv)
-            }
+        scaleType = scaleType,
+        loader = { iv, onState ->
+            if (iv.tag != key) iv.tag = key
+            load(iv, onState)
         }
     )
 }

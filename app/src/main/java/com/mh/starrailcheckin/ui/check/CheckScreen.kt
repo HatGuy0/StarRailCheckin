@@ -1,5 +1,15 @@
 package com.mh.starrailcheckin.ui.check
 
+import com.mh.starrailcheckin.ui.components.snack
+import com.mh.starrailcheckin.ui.glass.GlassDialogField
+import com.mh.starrailcheckin.ui.glass.GlassDialogTextField
+import com.mh.starrailcheckin.ui.glass.GlassDialog
+import com.mh.starrailcheckin.ui.glass.GlassDialogBody
+import com.mh.starrailcheckin.ui.glass.GlassDialogButtonRow
+import com.mh.starrailcheckin.ui.glass.GlassDialogPillButton
+import com.mh.starrailcheckin.ui.glass.LocalGlassDialogController
+import com.mh.starrailcheckin.ui.glass.GlassLiquidButton
+import com.mh.starrailcheckin.ui.glass.GlassSwitchRow
 import android.graphics.Bitmap
 import com.mh.starrailcheckin.util.BitmapSampler
 import androidx.compose.foundation.Image
@@ -8,6 +18,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -16,10 +27,12 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import top.yukonga.miuix.kmp.basic.verticalScrollBar
 import android.content.Intent
 import android.widget.Toast
 import androidx.compose.runtime.Composable
@@ -30,6 +43,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import com.mh.starrailcheckin.ui.adaptive.AdaptiveLayout
 import com.mh.starrailcheckin.ui.components.DialogButtonRow
 import top.yukonga.miuix.kmp.overlay.OverlayDialog
 import androidx.compose.ui.Alignment
@@ -60,7 +74,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
 import java.util.Calendar
-import java.util.Locale
 import top.yukonga.miuix.kmp.basic.Button
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.IconButton
@@ -70,11 +83,15 @@ import top.yukonga.miuix.kmp.preference.SwitchPreference
 import com.mh.starrailcheckin.ui.components.AppCard
 import top.yukonga.miuix.kmp.basic.InfiniteProgressIndicator
 import top.yukonga.miuix.kmp.basic.LinearProgressIndicator
+import top.yukonga.miuix.kmp.basic.BasicComponent
+import top.yukonga.miuix.kmp.basic.BasicComponentDefaults
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.basic.TextField
 import com.mh.starrailcheckin.ui.theme.LocalSuccessColor
+import com.mh.starrailcheckin.ui.glass.glassSurfaceColor
 import top.yukonga.miuix.kmp.theme.MiuixTheme
+import com.mh.starrailcheckin.ui.theme.AppSymbols
 
 @Composable
 fun CheckScreen(modifier: Modifier = Modifier) {
@@ -100,6 +117,7 @@ fun CheckScreen(modifier: Modifier = Modifier) {
     var signLoading by remember { mutableStateOf(true) }
     var signing by remember { mutableStateOf(false) }
     var signError by remember { mutableStateOf<String?>(null) }
+    var signExpired by remember { mutableStateOf(false) }
     // 每日自动签到
     var autoSign by remember { mutableStateOf(Prefs.autoSignEnabled(context)) }
     var autoSignHour by remember { mutableIntStateOf(Prefs.autoSignHour(context)) }
@@ -108,12 +126,14 @@ fun CheckScreen(modifier: Modifier = Modifier) {
         scope.launch {
             signLoading = true
             signError = null
+            signExpired = false
             val result = withContext(Dispatchers.IO) {
                 runCatching { MicaApi.fetchSignInfo(context, force = force) }
             }
             result.onSuccess { signInfo = it }
                 .onFailure { e ->
                     signError = UiError.message(e, "签到信息获取失败")
+                    signExpired = UiError.isAuthExpired(e)
                 }
             signLoading = false
         }
@@ -126,11 +146,11 @@ fun CheckScreen(modifier: Modifier = Modifier) {
                 runCatching { SignHelper.signAndNotify(context) }
             }
             result.onSuccess { r ->
-                    Toast.makeText(context, r.message, Toast.LENGTH_SHORT).show()
+                    snack(context, r.message)
                     loadSignInfo()
                 }
                 .onFailure { e ->
-                    Toast.makeText(context, UiError.message(e, "签到失败"), Toast.LENGTH_SHORT).show()
+                    snack(context, UiError.message(e, "签到失败"))
                 }
             signing = false
         }
@@ -141,7 +161,7 @@ fun CheckScreen(modifier: Modifier = Modifier) {
     fun exportCheckinCsv() {
         val dates = Prefs.checkinDateList(context)
         if (dates.isEmpty()) {
-            Toast.makeText(context, "暂无打卡记录可导出", Toast.LENGTH_SHORT).show()
+            snack(context, "暂无打卡记录可导出")
             return
         }
         val csv = buildString {
@@ -154,14 +174,14 @@ fun CheckScreen(modifier: Modifier = Modifier) {
             type = "text/csv"
         }
         runCatching { context.startActivity(Intent.createChooser(send, "导出打卡记录CSV")) }
-            .onFailure { Toast.makeText(context, "暂无可用的分享应用", Toast.LENGTH_SHORT).show() }
+            .onFailure { snack(context, "暂无可用的分享应用") }
     }
 
     fun clearCheckin() {
         scope.launch {
             Prefs.clearCheckinDates(context)
             checkinDates = Prefs.checkinDateList(context)
-            Toast.makeText(context, "打卡记录已清空", Toast.LENGTH_SHORT).show()
+            snack(context, "打卡记录已清空")
         }
     }
 
@@ -169,11 +189,7 @@ fun CheckScreen(modifier: Modifier = Modifier) {
     fun toggleCheckin(date: String, checked: Boolean) {
         Prefs.saveCheckHistory(context, date, checked)
         checkinDates = Prefs.checkinDateList(context)
-        Toast.makeText(
-            context,
-            if (checked) "已标记 $date 打卡" else "已取消 $date 打卡",
-            Toast.LENGTH_SHORT
-        ).show()
+        snack(context, if (checked) "已标记 $date 打卡" else "已取消 $date 打卡")
     }
 
     LaunchedEffect(Unit) {
@@ -198,10 +214,16 @@ fun CheckScreen(modifier: Modifier = Modifier) {
     var selectedMonth by remember { mutableIntStateOf(month) }
     var selectedYear by remember { mutableIntStateOf(year) }
 
+    val pageScroll = rememberScrollState()
+
+    Box(modifier.fillMaxWidth()) {
     Column(
-        modifier = modifier
+        modifier = Modifier
             .fillMaxSize()
-            .verticalScroll(rememberScrollState())
+            .widthIn(max = AdaptiveLayout.FEED_MAX_WIDTH_DP.dp)
+            .align(Alignment.Center)
+            .verticalScroll(pageScroll)
+            .verticalScrollBar(pageScroll)
             .padding(16.dp)
             .padding(bottom = 88.dp)
     ) {
@@ -264,7 +286,24 @@ fun CheckScreen(modifier: Modifier = Modifier) {
                                 else MiuixTheme.colorScheme.onSurfaceSecondary
                             )
                             if (signError != null) {
-                                TextButton(text = "重试", onClick = { loadSignInfo(force = true) })
+                                GlassLiquidButton(
+                                    onClick = { loadSignInfo(force = true) },
+                                    surfaceColor = glassSurfaceColor()
+                                ) {
+                                    Text("重试", color = MiuixTheme.colorScheme.onSurface)
+                                }
+                                if (signExpired) {
+                                    GlassLiquidButton(
+                                        onClick = {
+                                            context.startActivity(
+                                                Intent(context, com.mh.starrailcheckin.LoginWebViewActivity::class.java)
+                                            )
+                                        },
+                                        surfaceColor = glassSurfaceColor()
+                                    ) {
+                                        Text("重新登录", color = MiuixTheme.colorScheme.onSurface)
+                                    }
+                                }
                             }
                         }
                     }
@@ -292,21 +331,18 @@ fun CheckScreen(modifier: Modifier = Modifier) {
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(text = "自动签到", style = MiuixTheme.textStyles.title1)
                 }
-                SwitchPreference(
+                GlassSwitchRow(
                     checked = autoSign,
                     onCheckedChange = {
                         autoSign = it
                         Prefs.setAutoSignEnabled(context, it)
-                        Toast.makeText(
-                            context,
-                            if (it) "已开启每日自动签到" else "已关闭每日自动签到",
-                            Toast.LENGTH_SHORT
-                        ).show()
+                        snack(context, if (it) "已开启每日自动签到" else "已关闭每日自动签到")
                     },
                     title = "每日自动签到",
                     summary = "到达设定时间后自动完成米游社签到并通知结果"
                 )
                 OverlaySpinnerPreference(
+                    renderInRootScaffold = false,
                     items = autoSignHours,
                     selectedIndex = autoSignHour.coerceIn(0, 23),
                     title = "自动签到时间",
@@ -349,7 +385,7 @@ fun CheckScreen(modifier: Modifier = Modifier) {
                         }
                     }) {
                         Icon(
-                            painter = painterResource(R.drawable.ic_back),
+                            imageVector = AppSymbols.back,
                             contentDescription = "上一月",
                             modifier = Modifier.size(24.dp),
                             tint = MiuixTheme.colorScheme.onSurface
@@ -368,7 +404,7 @@ fun CheckScreen(modifier: Modifier = Modifier) {
                         }
                     }) {
                         Icon(
-                            painter = painterResource(R.drawable.ic_arrow_right),
+                            imageVector = AppSymbols.forward,
                             contentDescription = "下一月",
                             modifier = Modifier.size(24.dp),
                             tint = MiuixTheme.colorScheme.onSurface
@@ -397,7 +433,8 @@ fun CheckScreen(modifier: Modifier = Modifier) {
                 // 日期网格
                 val daysInMonth = getDaysInMonth(selectedYear, selectedMonth)
                 val firstDayOfWeek = getFirstDayOfWeek(selectedYear, selectedMonth)
-                val sdf = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault())
+                val locale = androidx.compose.ui.platform.LocalConfiguration.current.locales[0]
+                val sdf = SimpleDateFormat("yyyy-MM-dd", locale)
 
                 Column {
                     var dayCounter = 1 - firstDayOfWeek
@@ -605,43 +642,33 @@ fun CheckScreen(modifier: Modifier = Modifier) {
         Spacer(modifier = Modifier.height(16.dp))
         AppCard(modifier = Modifier.fillMaxWidth()) {
             Column {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable { toggleCheckin(Prefs.todayNaturalStr(), !todayChecked) }
-                        .padding(16.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(if (todayChecked) "取消今日打卡" else "今日打卡", style = MiuixTheme.textStyles.title3)
-                    Text(
-                        if (todayChecked) "✅ 今日已打卡" else "未自动识别，点击手动标记",
-                        style = MiuixTheme.textStyles.body2,
-                        color = MiuixTheme.colorScheme.onSurfaceSecondary
-                    )
-                }
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable { exportCheckinCsv() }
-                        .padding(16.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text("导出打卡记录", style = MiuixTheme.textStyles.title3)
-                    Text("分享为 CSV 表格", style = MiuixTheme.textStyles.body2, color = MiuixTheme.colorScheme.onSurfaceSecondary)
-                }
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable { showClearCheckin = true }
-                        .padding(16.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text("清空打卡记录", style = MiuixTheme.textStyles.title3)
-                    Text("删除所有打卡数据", style = MiuixTheme.textStyles.body2, color = MiuixTheme.colorScheme.onSurfaceSecondary)
-                }
+                BasicComponent(
+                    title = if (todayChecked) "取消今日打卡" else "今日打卡",
+                    summary = if (todayChecked) "✅ 今日已打卡" else "未自动识别，点击手动标记",
+                    endActions = {
+                        Icon(
+                            imageVector = if (todayChecked) AppSymbols.check else AppSymbols.forward,
+                            contentDescription = null,
+                            tint = if (todayChecked) LocalSuccessColor.current
+                            else MiuixTheme.colorScheme.onSurfaceSecondary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    },
+                    onClick = { toggleCheckin(Prefs.todayNaturalStr(), !todayChecked) }
+                )
+                BasicComponent(
+                    title = "导出打卡记录",
+                    summary = "分享为 CSV 表格",
+                    onClick = { exportCheckinCsv() }
+                )
+                BasicComponent(
+                    title = "清空打卡记录",
+                    titleColor = BasicComponentDefaults.titleColor(
+                        color = MiuixTheme.colorScheme.error
+                    ),
+                    summary = "删除所有打卡数据",
+                    onClick = { showClearCheckin = true }
+                )
             }
         }
 
@@ -662,17 +689,13 @@ fun CheckScreen(modifier: Modifier = Modifier) {
 
         // 清空打卡记录二次确认
         if (showClearCheckin) {
-            OverlayDialog(
+            GlassDialog(
                 show = true,
                 title = "确认清空",
                 onDismissRequest = { showClearCheckin = false },
                 content = {
-                    Text(
-                        text = "将删除全部本地打卡日期与备注，此操作不可恢复。",
-                        style = MiuixTheme.textStyles.body2,
-                        color = MiuixTheme.colorScheme.onSurfaceSecondary
-                    )
-                    DialogButtonRow(
+                    GlassDialogBody(text = "将删除全部本地打卡日期与备注，此操作不可恢复。")
+                    GlassDialogButtonRow(
                         confirmText = "清空",
                         onConfirm = {
                             clearCheckin()
@@ -698,6 +721,7 @@ fun CheckScreen(modifier: Modifier = Modifier) {
         }
 
     }
+    }
 }
 
 @Composable
@@ -711,43 +735,41 @@ private fun NoteDialog(
 ) {
     var note by remember { mutableStateOf(initialNote) }
     var checkedState by remember { mutableStateOf(checked) }
-    OverlayDialog(
+    // 输入类弹窗走 Miuix 弹窗，关闭交给 Miuix 自身
+    val close: () -> Unit = { onDismiss() }
+    val content: @Composable ColumnScope.() -> Unit = {
+        GlassDialogBody(
+            text = if (checkedState) "✅ 当日已打卡" else "❌ 当日未打卡"
+        )
+        GlassDialogField(
+            value = note,
+            onValueChange = { note = it },
+            placeholder = "打卡备注",
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(0.dp, 12.dp, 0.dp, 0.dp)
+        )
+        GlassDialogButtonRow(
+            confirmText = "保存",
+            onConfirm = { onSave(note); close() },
+            onDismiss = close
+        )
+        // 打卡状态切换固定在卡片最底部，单独占一行，不与取消/保存并排
+        GlassDialogPillButton(
+            text = if (checkedState) "取消打卡" else "标记打卡",
+            primary = true,
+            modifier = Modifier.padding(bottom = 8.dp),
+            onClick = {
+                checkedState = !checkedState
+                onToggleChecked()
+            }
+        )
+    }
+    GlassDialog(
         show = true,
         title = date,
         onDismissRequest = onDismiss,
-        content = {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = if (checkedState) "✅ 当日已打卡" else "❌ 当日未打卡",
-                    style = MiuixTheme.textStyles.body2,
-                    color = MiuixTheme.colorScheme.onSurfaceSecondary
-                )
-                Button(
-                    onClick = {
-                        checkedState = !checkedState
-                        onToggleChecked()
-                    }
-                ) {
-                    Text(if (checkedState) "取消打卡" else "标记打卡")
-                }
-            }
-            Spacer(modifier = Modifier.height(12.dp))
-            TextField(
-                value = note,
-                onValueChange = { note = it },
-                label = "打卡备注",
-                modifier = Modifier.fillMaxWidth()
-            )
-            DialogButtonRow(
-                confirmText = "保存",
-                onConfirm = { onSave(note) },
-                onDismiss = onDismiss
-            )
-        }
+        content = { Column(content = content) }
     )
 }
 
@@ -758,24 +780,22 @@ private fun GoalDialog(
     onSave: (Float) -> Unit
 ) {
     var hours by remember { mutableStateOf(initialHours.toString()) }
-    OverlayDialog(
+    GlassDialog(
         show = true,
         title = "每周游玩目标",
         onDismissRequest = onDismiss,
         content = {
-            Text(
-                text = "设置本周累计游玩时长目标（小时，1–168）",
-                style = MiuixTheme.textStyles.body2,
-                color = MiuixTheme.colorScheme.onSurfaceSecondary
+            GlassDialogBody(
+                text = "设置本周累计游玩时长目标（小时，1–168）"
             )
             Spacer(modifier = Modifier.height(12.dp))
-            TextField(
+            GlassDialogField(
                 value = hours,
                 onValueChange = { hours = it.filter { c -> c.isDigit() || c == '.' } },
-                label = "目标小时数",
+                placeholder = "目标小时数",
                 modifier = Modifier.fillMaxWidth()
             )
-            DialogButtonRow(
+            GlassDialogButtonRow(
                 confirmText = "保存",
                 onConfirm = {
                     val h = hours.toFloatOrNull()?.coerceIn(1f, 168f) ?: initialHours
@@ -872,7 +892,7 @@ private fun SignBody(info: SignInfo, signing: Boolean, onSign: () -> Unit) {
 
         Spacer(modifier = Modifier.height(14.dp))
 
-        Button(
+        GlassLiquidButton(
             onClick = onSign,
             enabled = !info.signed && !signing,
             modifier = Modifier.fillMaxWidth()

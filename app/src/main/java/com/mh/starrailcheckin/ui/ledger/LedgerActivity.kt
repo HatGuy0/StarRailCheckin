@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -38,11 +39,12 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.mh.starrailcheckin.R
+import com.mh.starrailcheckin.ui.glass.GlassTopBarHost
+import com.mh.starrailcheckin.ui.adaptive.AdaptiveLayout
 import com.mh.starrailcheckin.network.MicaApi
 import com.mh.starrailcheckin.network.MicaException
 import com.mh.starrailcheckin.util.LogHelper
@@ -52,19 +54,15 @@ import com.mh.starrailcheckin.ui.components.ErrorState
 import com.mh.starrailcheckin.ui.components.LoadingState
 import com.mh.starrailcheckin.ui.components.NavEventOwnerHost
 import com.mh.starrailcheckin.ui.gacha.GachaHistory
-import com.mh.starrailcheckin.ui.theme.DarkBackgroundGradient
-import com.mh.starrailcheckin.ui.theme.LightBackgroundGradient
+import com.mh.starrailcheckin.ui.theme.appBackgroundGradient
 import com.mh.starrailcheckin.ui.theme.LocalAppDarkTheme
 import com.mh.starrailcheckin.ui.theme.StarRailCheckinTheme
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
-import top.yukonga.miuix.kmp.basic.Icon
-import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.Scaffold
 import top.yukonga.miuix.kmp.basic.Text
-import top.yukonga.miuix.kmp.basic.TopAppBar
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 /** 开拓月历：近三月星琼 / 通票汇总、月度统计与来源构成。 */
@@ -88,7 +86,7 @@ class LedgerActivity : AppCompatActivity() {
 }
 
 @Composable
-private fun LedgerScreen(onBack: () -> Unit) {
+internal fun LedgerScreen(onBack: () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val dark = LocalAppDarkTheme.current
@@ -136,33 +134,26 @@ private fun LedgerScreen(onBack: () -> Unit) {
 
     LaunchedEffect(Unit) { loadAll() }
 
-    val gradient = remember(dark) {
-        Brush.verticalGradient(if (dark) DarkBackgroundGradient else LightBackgroundGradient)
-    }
+    val bgColors = appBackgroundGradient(dark)
+    val gradient = remember(bgColors) { Brush.verticalGradient(bgColors) }
 
+    GlassTopBarHost(
+        title = "开拓月历",
+        onBack = onBack,
+    ) { _ ->
     Column(
         modifier = Modifier
             .fillMaxSize()
             .background(gradient)
             .navigationBarsPadding()
     ) {
-        TopAppBar(
-            title = "开拓月历",
-            navigationIcon = {
-                IconButton(onClick = onBack) {
-                    Icon(
-                        painter = painterResource(R.drawable.ic_back),
-                        contentDescription = "返回",
-                        tint = MiuixTheme.colorScheme.onBackground
-                    )
-                }
-            }
-        )
 
+        Box(Modifier.fillMaxWidth()) {
         Column(
             modifier = Modifier
+                .widthIn(max = AdaptiveLayout.NARROW_MAX_WIDTH_DP.dp)
+                .align(Alignment.Center)
                 .fillMaxSize()
-                .verticalScroll(rememberScrollState())
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
@@ -183,6 +174,8 @@ private fun LedgerScreen(onBack: () -> Unit) {
                 }
             }
         }
+        }
+    }
     }
 }
 
@@ -210,7 +203,7 @@ private fun LedgerRangeTitle(data: List<MicaApi.LedgerMonth>) {
     } else {
         "${year}年${mm(earliest)}-${mm(latest)}月星琼统计"
     }
-    Text(title, fontWeight = FontWeight.Bold, fontSize = 18.sp)
+    Text(title, fontWeight = FontWeight.Bold, style = MiuixTheme.textStyles.title4)
 }
 
 // ---------------- 数据总览 ----------------
@@ -243,9 +236,9 @@ private fun OverviewCard(data: List<MicaApi.LedgerMonth>, totalPulls: Int) {
 @Composable
 private fun OverviewCell(value: String, label: String, modifier: Modifier) {
     Column(modifier, horizontalAlignment = Alignment.CenterHorizontally) {
-        Text(value, fontWeight = FontWeight.Bold, fontSize = 18.sp, maxLines = 1)
+        Text(value, fontWeight = FontWeight.Bold, style = MiuixTheme.textStyles.title4, maxLines = 1)
         Spacer(Modifier.height(4.dp))
-        Text(label, fontSize = 11.sp, color = MiuixTheme.colorScheme.onSurfaceSecondary)
+        Text(label, style = MiuixTheme.textStyles.footnote2, color = MiuixTheme.colorScheme.onSurfaceSecondary)
     }
 }
 
@@ -259,7 +252,7 @@ private fun MonthlyBarCard(data: List<MicaApi.LedgerMonth>) {
         Column(Modifier.padding(16.dp)) {
             Text("月份统计", style = MiuixTheme.textStyles.title3, fontWeight = FontWeight.Bold)
             Spacer(Modifier.height(4.dp))
-            Text("星琼", fontSize = 12.sp, color = MiuixTheme.colorScheme.onSurfaceSecondary)
+            Text("星琼", style = MiuixTheme.textStyles.footnote1, color = MiuixTheme.colorScheme.onSurfaceSecondary)
             Spacer(Modifier.height(12.dp))
             data.forEach { m ->
                 Row(
@@ -268,7 +261,7 @@ private fun MonthlyBarCard(data: List<MicaApi.LedgerMonth>) {
                 ) {
                     Text(
                         fmtMonthShort(m.month),
-                        fontSize = 13.sp,
+                        style = MiuixTheme.textStyles.footnote1,
                         color = MiuixTheme.colorScheme.onSurfaceSecondary,
                         modifier = Modifier.width(44.dp)
                     )
@@ -288,7 +281,7 @@ private fun MonthlyBarCard(data: List<MicaApi.LedgerMonth>) {
                         )
                     }
                     Spacer(Modifier.width(10.dp))
-                    Text("${m.hcoin}", fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                    Text("${m.hcoin}", style = MiuixTheme.textStyles.footnote1, fontWeight = FontWeight.Bold)
                 }
             }
         }
@@ -325,7 +318,7 @@ private fun SourceDonutCard(data: List<MicaApi.LedgerMonth>) {
             Text("详细统计", style = MiuixTheme.textStyles.title3, fontWeight = FontWeight.Bold)
             Spacer(Modifier.height(14.dp))
             if (total <= 0) {
-                Text("本月暂无明细记录", color = MiuixTheme.colorScheme.onSurfaceSecondary, fontSize = 13.sp)
+                Text("本月暂无明细记录", color = MiuixTheme.colorScheme.onSurfaceSecondary, style = MiuixTheme.textStyles.footnote1)
                 return@Column
             }
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -356,8 +349,8 @@ private fun SourceDonutCard(data: List<MicaApi.LedgerMonth>) {
                         }
                     }
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Text("总计", fontSize = 12.sp, color = MiuixTheme.colorScheme.onSurfaceSecondary)
-                        Text("$total", fontWeight = FontWeight.Bold, fontSize = 20.sp)
+                        Text("总计", style = MiuixTheme.textStyles.footnote1, color = MiuixTheme.colorScheme.onSurfaceSecondary)
+                        Text("$total", fontWeight = FontWeight.Bold, style = MiuixTheme.textStyles.title3)
                     }
                 }
                 Spacer(Modifier.width(18.dp))
@@ -373,13 +366,13 @@ private fun SourceDonutCard(data: List<MicaApi.LedgerMonth>) {
                             Spacer(Modifier.width(8.dp))
                             Text(
                                 s.name,
-                                fontSize = 12.sp,
+                                style = MiuixTheme.textStyles.footnote1,
                                 modifier = Modifier.weight(1f),
                                 maxLines = 1
                             )
                             Text(
                                 "${s.num}",
-                                fontSize = 12.sp,
+                                style = MiuixTheme.textStyles.footnote1,
                                 fontWeight = FontWeight.Bold
                             )
                         }
@@ -409,13 +402,13 @@ private fun SelectedMonthCard(data: MicaApi.LedgerMonth) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(
                             entry.action.ifBlank { "其他" },
-                            fontSize = 14.sp,
+                            style = MiuixTheme.textStyles.body2,
                             modifier = Modifier.weight(1f)
                         )
                         Text(
                             "+${entry.num}",
                             fontWeight = FontWeight.Bold,
-                            fontSize = 14.sp,
+                            style = MiuixTheme.textStyles.body2,
                             color = primary
                         )
                     }

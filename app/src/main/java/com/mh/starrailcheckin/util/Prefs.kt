@@ -3,6 +3,15 @@ package com.mh.starrailcheckin.util
 import android.content.Context
 import android.content.SharedPreferences
 import android.provider.Settings
+import com.mh.starrailcheckin.push.P0_CHANNELS
+import com.mh.starrailcheckin.push.P1_CHANNELS
+import com.mh.starrailcheckin.push.P2_CHANNELS
+import com.mh.starrailcheckin.push.PushChannelConfig
+import com.mh.starrailcheckin.push.PushChannelType
+import com.mh.starrailcheckin.push.PushEvent
+import com.mh.starrailcheckin.push.PushSendStatus
+import com.mh.starrailcheckin.push.PushRetryItem
+import com.mh.starrailcheckin.push.PushRecord
 import org.json.JSONArray
 import org.json.JSONObject
 import java.text.SimpleDateFormat
@@ -166,6 +175,15 @@ object Prefs {
     // 用户手动绑定的抓包设备指纹（优先级高于自动生成）
     private const val KEY_BOUND_DEVICE_ID = "bound_device_id"
     private const val KEY_BOUND_DEVICE_FP = "bound_device_fp"
+    private const val KEY_DEVICE_ENV = "device_env_json"
+    // getFp 最近一次签发诊断记录（供「更多」页指纹诊断面板展示）
+    private const val KEY_FP_LAST_OK = "fp_last_ok"
+    private const val KEY_FP_LAST_CODE = "fp_last_code"
+    private const val KEY_FP_LAST_MSG = "fp_last_msg"
+    private const val KEY_FP_LAST_AT = "fp_last_at"
+    private const val KEY_FP_LAST_ENV = "fp_last_env"
+    /** 与 device_id 同源、持久化复用的 bbs_device_id（官方 App 该标识稳定不变，避免每次签发随机换号）。 */
+    private const val KEY_BBS_DEVICE_ID = "bbs_device_id"
 
     fun cookie(c: Context): String = sp(c).getString(KEY_COOKIE, "") ?: ""
     fun setCookie(c: Context, v: String) = sp(c).edit().putString(KEY_COOKIE, v).apply()
@@ -196,6 +214,24 @@ object Prefs {
         sp(c).edit().putString(KEY_DEVICE_ID, id).apply()
         return id
     }
+
+    /**
+     * 稳定的 bbs_device_id：与 [deviceId] 同源（ANDROID_ID 派生），卸载重装保持一致；
+     * 派生输入加前缀避免与 device_id 撞号。仅用于 getFp 签发，持久化复用，不再每次随机生成。
+     */
+    fun bbsDeviceId(c: Context): String {
+        sp(c).getString(KEY_BBS_DEVICE_ID, null)?.let { if (it.isNotBlank()) return it }
+        val androidId = runCatching {
+            Settings.Secure.getString(c.contentResolver, Settings.Secure.ANDROID_ID)
+        }.getOrNull()
+        val id = if (!androidId.isNullOrBlank() && androidId != "9774d56d682e549c") {
+            java.util.UUID.nameUUIDFromBytes("bbs:$androidId".toByteArray()).toString()
+        } else {
+            java.util.UUID.randomUUID().toString()
+        }
+        sp(c).edit().putString(KEY_BBS_DEVICE_ID, id).apply()
+        return id
+    }
     /** 用户是否已手动绑定抓包设备 */
     fun hasBoundDevice(c: Context): Boolean =
         !(sp(c).getString(KEY_BOUND_DEVICE_ID, "") ?: "").isBlank()
@@ -207,6 +243,30 @@ object Prefs {
     fun clearBoundDevice(c: Context) {
         sp(c).edit().remove(KEY_BOUND_DEVICE_ID).remove(KEY_BOUND_DEVICE_FP).apply()
     }
+
+    /**
+     * 用户粘贴的设备环境 JSON（deviceModel/androidVersion/deviceFingerprint/deviceName/
+     * deviceBoard/deviceProduct/oaid），仅用于 getFp 签发，不参与账号鉴权。
+     */
+    fun deviceEnv(c: Context): String = sp(c).getString(KEY_DEVICE_ENV, "") ?: ""
+    fun setDeviceEnv(c: Context, v: String) = sp(c).edit().putString(KEY_DEVICE_ENV, v.trim()).apply()
+    fun clearDeviceEnv(c: Context) = sp(c).edit().remove(KEY_DEVICE_ENV).apply()
+
+    /** 记录最近一次 getFp 签发结果，供诊断面板展示。env 为本次请求环境摘要（platform/UA/标识版本）。 */
+    fun setFpLastResult(c: Context, ok: Boolean, code: Int, msg: String, env: String = "") {
+        sp(c).edit()
+            .putBoolean(KEY_FP_LAST_OK, ok)
+            .putInt(KEY_FP_LAST_CODE, code)
+            .putString(KEY_FP_LAST_MSG, msg)
+            .putString(KEY_FP_LAST_ENV, env)
+            .putLong(KEY_FP_LAST_AT, System.currentTimeMillis())
+            .apply()
+    }
+    fun fpLastOk(c: Context): Boolean = sp(c).getBoolean(KEY_FP_LAST_OK, false)
+    fun fpLastCode(c: Context): Int = sp(c).getInt(KEY_FP_LAST_CODE, Int.MIN_VALUE)
+    fun fpLastMsg(c: Context): String = sp(c).getString(KEY_FP_LAST_MSG, "") ?: ""
+    fun fpLastAt(c: Context): Long = sp(c).getLong(KEY_FP_LAST_AT, 0L)
+    fun fpLastEnv(c: Context): String = sp(c).getString(KEY_FP_LAST_ENV, "") ?: ""
     fun nickname(c: Context): String = sp(c).getString(KEY_NICKNAME, "") ?: ""
     fun setNickname(c: Context, v: String) = sp(c).edit().putString(KEY_NICKNAME, v).apply()
     fun avatarUrl(c: Context): String = sp(c).getString(KEY_AVATAR_URL, "") ?: ""
@@ -242,6 +302,22 @@ object Prefs {
     fun setAchievementNum(c: Context, uid: String, v: Int) {
         if (uid.isBlank()) return
         sp(c).edit().putInt("achievement_num_$uid", v).apply()
+    }
+
+    /** 体力快照（按 UID）：多账号总览拉取失败/被节流时，回退展示上次值。 */
+    fun staminaSnapshot(c: Context, uid: String): Pair<Int, Int>? {
+        if (uid.isBlank()) return null
+        val cur = sp(c).getInt("stamina_snap_cur_$uid", -1)
+        val max = sp(c).getInt("stamina_snap_max_$uid", -1)
+        return if (cur < 0 || max <= 0) null else cur to max
+    }
+
+    fun setStaminaSnapshot(c: Context, uid: String, current: Int, max: Int) {
+        if (uid.isBlank() || current < 0 || max <= 0) return
+        sp(c).edit()
+            .putInt("stamina_snap_cur_$uid", current)
+            .putInt("stamina_snap_max_$uid", max)
+            .apply()
     }
     fun chestNum(c: Context, uid: String): Int =
         if (uid.isBlank()) 0 else sp(c).getInt("chest_num_$uid", 0)
@@ -323,6 +399,8 @@ object Prefs {
     /** 方案2 打卡标记的数据版本：旧版本/旧逻辑写入的标记没有该版本号，一律视为无效 */
     private const val KEY_SCHEME2_CHECKED_VER = "scheme2_checked_ver"
     private const val SCHEME2_VER = 2
+    /** 打卡提醒补推当天是否已发（日期绑定，跨零点失效）。 */
+    private const val KEY_CHECKIN_REMIND_PUSHED_DAY = "checkin_remind_pushed_day"
     private const val KEY_OPEN_BASELINE_DAYS = "game_open_baseline_days"
     private const val KEY_OPEN_CHECK_DUE_AT = "game_open_check_due_at"
 
@@ -350,6 +428,13 @@ object Prefs {
             .putString(KEY_SCHEME2_CHECKED_DAY, todayStr())
             .putInt(KEY_SCHEME2_CHECKED_VER, SCHEME2_VER)
             .apply()
+
+    /** 当天打卡提醒补推是否已发过（去重，跨零点自动失效）。 */
+    fun checkinRemindPushedToday(c: Context): Boolean =
+        sp(c).getString(KEY_CHECKIN_REMIND_PUSHED_DAY, "") == todayStr()
+
+    fun setCheckinRemindPushedToday(c: Context) =
+        sp(c).edit().putString(KEY_CHECKIN_REMIND_PUSHED_DAY, todayStr()).apply()
 
     /** 检测到游戏打开时记录的历史天数，作为 20 分钟后“是否 +1”的对比基准。 */
     fun gameOpenBaseline(c: Context): Int = sp(c).getInt(KEY_OPEN_BASELINE_DAYS, 0)
@@ -400,6 +485,12 @@ object Prefs {
     fun staminaCache(c: Context): String = sp(c).getString(KEY_STAMINA_CACHE, "") ?: ""
     fun setStaminaCache(c: Context, json: String) =
         sp(c).edit().putString(KEY_STAMINA_CACHE, json).apply()
+
+    /** 后台 Worker 上次回写卡片缓存的时间戳（与提醒节流独立，默认 60 分钟节拍）。 */
+    private const val KEY_STAMINA_CACHE_REFRESH_AT = "stamina_cache_refresh_at"
+    fun staminaCacheRefreshAt(c: Context): Long = sp(c).getLong(KEY_STAMINA_CACHE_REFRESH_AT, 0L)
+    fun setStaminaCacheRefreshAt(c: Context, at: Long) =
+        sp(c).edit().putLong(KEY_STAMINA_CACHE_REFRESH_AT, at).apply()
 
     // ---------- 战绩磁盘缓存（1 小时有效，重进/切页不重新请求） ----------
     private const val KEY_CHALLENGE_CACHE = "challenge_cache_json"
@@ -828,6 +919,14 @@ object Prefs {
         amoledFlow.value = v
     }
 
+    // ---------- 预测式返回手势 ----------
+    private const val KEY_PREDICTIVE_BACK = "predictive_back_enabled"
+    fun predictiveBackEnabled(c: Context): Boolean = sp(c).getBoolean(KEY_PREDICTIVE_BACK, true)
+    fun setPredictiveBackEnabled(c: Context, v: Boolean) {
+        sp(c).edit().putBoolean(KEY_PREDICTIVE_BACK, v).apply()
+        predictiveBackFlow.value = v
+    }
+
     // 进程内可观察状态：写盘后同步更新，根部主题即时重组（替代一次性 flowOf 快照）。
     private val themeModeFlow = kotlinx.coroutines.flow.MutableStateFlow<Int?>(null)
     private val amoledFlow = kotlinx.coroutines.flow.MutableStateFlow<Boolean?>(null)
@@ -838,6 +937,11 @@ object Prefs {
     fun amoledObservable(c: Context): kotlinx.coroutines.flow.StateFlow<Boolean?> {
         if (amoledFlow.value == null) amoledFlow.value = amoledDark(c)
         return amoledFlow
+    }
+    private val predictiveBackFlow = kotlinx.coroutines.flow.MutableStateFlow<Boolean?>(null)
+    fun predictiveBackObservable(c: Context): kotlinx.coroutines.flow.StateFlow<Boolean?> {
+        if (predictiveBackFlow.value == null) predictiveBackFlow.value = predictiveBackEnabled(c)
+        return predictiveBackFlow
     }
 
     // ---------- 作者 B 站资料缓存（24h 有效，失败回退本地内置） ----------
@@ -884,6 +988,21 @@ object Prefs {
     fun setLastFgsStartAttemptAt(c: Context, at: Long) =
         sp(c).edit().putLong(KEY_LAST_FGS_START_AT, at).apply()
 
+    /** 最近一次前台服务启动结果（ok=已前台化 / blocked=后台受限被拦 / error=其他异常），供状态面板排查。 */
+    private const val KEY_FGS_LAST_STATE = "fgs_last_state"
+    private const val KEY_FGS_LAST_MSG = "fgs_last_msg"
+    private const val KEY_FGS_LAST_STATE_AT = "fgs_last_state_at"
+    fun fgsLastState(c: Context): String = sp(c).getString(KEY_FGS_LAST_STATE, "") ?: ""
+    fun fgsLastMsg(c: Context): String = sp(c).getString(KEY_FGS_LAST_MSG, "") ?: ""
+    fun fgsLastStateAt(c: Context): Long = sp(c).getLong(KEY_FGS_LAST_STATE_AT, 0L)
+    fun setFgsLastState(c: Context, state: String, msg: String) {
+        sp(c).edit()
+            .putString(KEY_FGS_LAST_STATE, state)
+            .putString(KEY_FGS_LAST_MSG, msg)
+            .putLong(KEY_FGS_LAST_STATE_AT, System.currentTimeMillis())
+            .apply()
+    }
+
     // ---------- 分任务心跳 / 最近一次成功联网时刻（后台状态自检分项展示） ----------
     const val TASK_REMIND = "remind"
     const val TASK_STAMINA = "stamina"
@@ -902,8 +1021,10 @@ object Prefs {
     fun workerSuccessAt(c: Context, task: String): Long =
         sp(c).getLong(workerSuccessKey(task), 0L)
 
-    fun setWorkerSuccessAt(c: Context, task: String, at: Long) =
+    fun setWorkerSuccessAt(c: Context, task: String, at: Long) {
         sp(c).edit().putLong(workerSuccessKey(task), at).apply()
+        incTaskOk(c, task)
+    }
 
     // ---------- 跨栈去重：同一任务在 WM / Alarm / Network 栈间共享的最近执行时刻 ----------
     private fun backgroundRunKey(task: String) = "background_run_at_$task"
@@ -913,6 +1034,135 @@ object Prefs {
 
     fun setBackgroundRunAt(c: Context, task: String, at: Long) =
         sp(c).edit().putLong(backgroundRunKey(task), at).apply()
+
+    // ---------- 分任务最近失败/受限原因 + 今日触发/成功计数（后台可观测） ----------
+    private fun taskErrAtKey(task: String) = "task_err_at_$task"
+    private fun taskErrMsgKey(task: String) = "task_err_msg_$task"
+    private fun taskRunCountKey(task: String) = "task_run_count_$task"
+    private fun taskOkCountKey(task: String) = "task_ok_count_$task"
+    private fun taskCountDateKey(task: String) = "task_count_date_$task"
+    private fun taskTotalRunKey(task: String) = "task_total_run_$task"
+    private fun taskTotalOkKey(task: String) = "task_total_ok_$task"
+
+    fun taskErrorAt(c: Context, task: String): Long =
+        sp(c).getLong(taskErrAtKey(task), 0L)
+
+    fun taskErrorMsg(c: Context, task: String): String =
+        sp(c).getString(taskErrMsgKey(task), "") ?: ""
+
+    fun setTaskError(c: Context, task: String, msg: String) {
+        sp(c).edit()
+            .putLong(taskErrAtKey(task), System.currentTimeMillis())
+            .putString(taskErrMsgKey(task), msg.take(200))
+            .apply()
+    }
+
+    fun clearTaskError(c: Context, task: String) {
+        sp(c).edit()
+            .remove(taskErrAtKey(task))
+            .remove(taskErrMsgKey(task))
+            .apply()
+    }
+
+    // ---------- 分任务最近跳过原因（去重/节流/离线等正常跳过，区别于异常） ----------
+    private fun taskSkipAtKey(task: String) = "task_skip_at_$task"
+    private fun taskSkipMsgKey(task: String) = "task_skip_msg_$task"
+
+    fun taskSkipAt(c: Context, task: String): Long =
+        sp(c).getLong(taskSkipAtKey(task), 0L)
+
+    fun taskSkipMsg(c: Context, task: String): String =
+        sp(c).getString(taskSkipMsgKey(task), "") ?: ""
+
+    fun setTaskSkip(c: Context, task: String, msg: String) {
+        sp(c).edit()
+            .putLong(taskSkipAtKey(task), System.currentTimeMillis())
+            .putString(taskSkipMsgKey(task), msg.take(200))
+            .apply()
+    }
+
+    private fun ensureCountDate(c: Context, task: String, editor: android.content.SharedPreferences.Editor) {
+        val today = todayStr()
+        if (sp(c).getString(taskCountDateKey(task), "") != today) {
+            editor.putString(taskCountDateKey(task), today)
+                .putInt(taskRunCountKey(task), 0)
+                .putInt(taskOkCountKey(task), 0)
+        }
+    }
+
+    /** 今日真正拿到执行权（跨栈去重通过）的次数。 */
+    fun incTaskRun(c: Context, task: String) {
+        val editor = sp(c).edit()
+        ensureCountDate(c, task, editor)
+        editor.putInt(taskRunCountKey(task), sp(c).getInt(taskRunCountKey(task), 0) + 1)
+        editor.putInt(taskTotalRunKey(task), sp(c).getInt(taskTotalRunKey(task), 0) + 1).apply()
+    }
+
+    /** 今日联网成功次数。 */
+    fun incTaskOk(c: Context, task: String) {
+        val editor = sp(c).edit()
+        ensureCountDate(c, task, editor)
+        editor.putInt(taskOkCountKey(task), sp(c).getInt(taskOkCountKey(task), 0) + 1)
+        editor.putInt(taskTotalOkKey(task), sp(c).getInt(taskTotalOkKey(task), 0) + 1).apply()
+    }
+
+    fun taskRunToday(c: Context, task: String): Int {
+        if (sp(c).getString(taskCountDateKey(task), "") != todayStr()) return 0
+        return sp(c).getInt(taskRunCountKey(task), 0)
+    }
+
+    fun taskOkToday(c: Context, task: String): Int {
+        if (sp(c).getString(taskCountDateKey(task), "") != todayStr()) return 0
+        return sp(c).getInt(taskOkCountKey(task), 0)
+    }
+
+    /** 跨日累计拿到执行权次数（不减，用于趋势/日均统计）。 */
+    fun taskTotalRun(c: Context, task: String): Int = sp(c).getInt(taskTotalRunKey(task), 0)
+
+    /** 跨日累计联网成功次数（不减，用于趋势/成功率统计）。 */
+    fun taskTotalOk(c: Context, task: String): Int = sp(c).getInt(taskTotalOkKey(task), 0)
+
+    // ---------- 到点提醒统计（累计不减，用于弹窗/通知成功率观测） ----------
+    private const val KEY_REMIND_FIRE = "remind_fire"
+    private const val KEY_REMIND_NOTIFY_OK = "remind_notify_ok"
+    private const val KEY_REMIND_NOTIFY_FAIL = "remind_notify_fail"
+    private const val KEY_REMIND_SHOWN = "remind_shown"
+
+    /** 到点判定需提醒（未打卡）的次数。 */
+    fun incRemindFire(c: Context) = sp(c).edit().putInt(KEY_REMIND_FIRE, remindFire(c) + 1).apply()
+    fun remindFire(c: Context): Int = sp(c).getInt(KEY_REMIND_FIRE, 0)
+
+    /** 兜底通知成功入队次数。 */
+    fun incRemindNotifyOk(c: Context) = sp(c).edit().putInt(KEY_REMIND_NOTIFY_OK, remindNotifyOk(c) + 1).apply()
+    fun remindNotifyOk(c: Context): Int = sp(c).getInt(KEY_REMIND_NOTIFY_OK, 0)
+
+    /** Activity 弹窗经 onResume 确认真正上屏次数（到点场景）。 */
+    fun incRemindShown(c: Context) = sp(c).edit().putInt(KEY_REMIND_SHOWN, remindShown(c) + 1).apply()
+    fun remindShown(c: Context): Int = sp(c).getInt(KEY_REMIND_SHOWN, 0)
+
+    /** 兜底通知发送失败次数。 */
+    fun incRemindNotifyFail(c: Context) = sp(c).edit().putInt(KEY_REMIND_NOTIFY_FAIL, remindNotifyFail(c) + 1).apply()
+    fun remindNotifyFail(c: Context): Int = sp(c).getInt(KEY_REMIND_NOTIFY_FAIL, 0)
+
+    // ---------- 后台电量影响采样（最近一次样本，评估后台耗电；无样本为 -1） ----------
+    private const val KEY_BATTERY_PCT = "battery_pct"
+    private const val KEY_BATTERY_CHARGING = "battery_charging"
+    private const val KEY_BATTERY_SAMPLED_AT = "battery_sampled_at"
+
+    fun batterySamplePct(c: Context): Int = sp(c).getInt(KEY_BATTERY_PCT, -1)
+
+    fun batterySampleCharging(c: Context): Boolean = sp(c).getBoolean(KEY_BATTERY_CHARGING, false)
+
+    fun batterySampleAt(c: Context): Long = sp(c).getLong(KEY_BATTERY_SAMPLED_AT, 0L)
+
+    fun recordBatterySample(c: Context, pct: Int, charging: Boolean) {
+        if (pct < 0) return
+        sp(c).edit()
+            .putInt(KEY_BATTERY_PCT, pct)
+            .putBoolean(KEY_BATTERY_CHARGING, charging)
+            .putLong(KEY_BATTERY_SAMPLED_AT, System.currentTimeMillis())
+            .apply()
+    }
 
     // ---------- 提醒行为扩展：声音开关 / 贪睡间隔 / 目标时长 ----------
     private const val KEY_SOUND_ENABLED = "remind_sound_enabled"
@@ -1156,6 +1406,7 @@ object Prefs {
     fun getRemindTime(context: Context) = kotlinx.coroutines.flow.flowOf(Pair(remindHour(context), remindMinute(context)))
     fun getThemeMode(context: Context) = themeModeObservable(context)
     fun getAmoledDark(context: Context) = amoledObservable(context)
+    fun getPredictiveBack(context: Context) = predictiveBackObservable(context)
     fun getGuideFinished(context: Context) = kotlinx.coroutines.flow.flowOf(isGuideFinished(context))
     fun getVibrate(context: Context) = kotlinx.coroutines.flow.flowOf(remindVibrate(context))
     fun getSound(context: Context) = kotlinx.coroutines.flow.flowOf(soundEnabled(context))
@@ -1207,6 +1458,164 @@ object Prefs {
     suspend fun setSound(context: Context, enabled: Boolean) = setSoundEnabled(context, enabled)
     suspend fun setPlayTimeTarget(context: Context, minutes: Int) = setPlayTargetMinutes(context, minutes)
     suspend fun setSnoozeInterval(context: Context, minutes: Int) = setSnoozeIntervalMin(context, minutes)
+
+    // ---------- 多渠道消息推送 ----------
+    private const val KEY_PUSH_ENABLED = "push_enabled"
+    private const val KEY_PUSH_CHANNELS_JSON = "push_channels_json"
+    private const val KEY_PUSH_EVENTS_JSON = "push_events_json"
+    private const val KEY_PUSH_STATUS_JSON = "push_status_json"
+    private const val KEY_PUSH_RETRY_QUEUE_JSON = "push_retry_queue_json"
+    private const val PUSH_RETRY_QUEUE_MAX = 50
+    private const val KEY_PUSH_HISTORY_JSON = "push_history_json"
+    private const val PUSH_HISTORY_MAX = 50
+    private const val KEY_PUSH_MAX_ATTEMPTS = "push_max_attempts"
+    private const val PUSH_MAX_ATTEMPTS_DEFAULT = 4
+    private const val PUSH_MAX_ATTEMPTS_MIN = 1
+    private const val PUSH_MAX_ATTEMPTS_MAX = 10
+    private const val KEY_PUSH_TITLE_TEMPLATE = "push_title_template"
+    private const val KEY_PUSH_BODY_TEMPLATE = "push_body_template"
+
+    fun pushEnabled(c: Context): Boolean = sp(c).getBoolean(KEY_PUSH_ENABLED, false)
+    fun setPushEnabled(c: Context, v: Boolean) =
+        sp(c).edit().putBoolean(KEY_PUSH_ENABLED, v).apply()
+
+    /** 最大发送次数（首发 + 重试），默认 4；超出 1..10 范围回退默认。 */
+    fun pushMaxAttempts(c: Context): Int {
+        val v = sp(c).getInt(KEY_PUSH_MAX_ATTEMPTS, PUSH_MAX_ATTEMPTS_DEFAULT)
+        return v.coerceIn(PUSH_MAX_ATTEMPTS_MIN, PUSH_MAX_ATTEMPTS_MAX)
+    }
+
+    fun setPushMaxAttempts(c: Context, v: Int) =
+        sp(c).edit().putInt(KEY_PUSH_MAX_ATTEMPTS, v.coerceIn(PUSH_MAX_ATTEMPTS_MIN, PUSH_MAX_ATTEMPTS_MAX)).apply()
+
+    /** 标题模板；空串表示沿用原始标题。 */
+    fun pushTitleTemplate(c: Context): String =
+        sp(c).getString(KEY_PUSH_TITLE_TEMPLATE, "").orEmpty().trim()
+
+    fun setPushTitleTemplate(c: Context, v: String) =
+        sp(c).edit().putString(KEY_PUSH_TITLE_TEMPLATE, v.trim()).apply()
+
+    /** 正文模板；空串表示沿用原始正文。 */
+    fun pushBodyTemplate(c: Context): String =
+        sp(c).getString(KEY_PUSH_BODY_TEMPLATE, "").orEmpty().trim()
+
+    fun setPushBodyTemplate(c: Context, v: String) =
+        sp(c).edit().putString(KEY_PUSH_BODY_TEMPLATE, v.trim()).apply()
+
+    /** 推送通道配置；首次读取按 P0 通道补全缺省项，坏数据回退缺省。 */
+    fun pushChannels(c: Context): List<PushChannelConfig> {
+        val raw = sp(c).getString(KEY_PUSH_CHANNELS_JSON, null)
+        val stored = mutableListOf<PushChannelConfig>()
+        if (raw != null) {
+            val arr = runCatching { JSONArray(raw) }.getOrNull()
+            if (arr != null) {
+                for (i in 0 until arr.length()) {
+                    PushChannelConfig.fromJson(arr.optJSONObject(i))?.let { stored.add(it) }
+                }
+            }
+        }
+        val byType = stored.associateBy { it.type }.toMutableMap()
+        // 补全已实现通道缺省项（未配置的通道默认关闭、参数为空）
+        val implemented = P0_CHANNELS + P1_CHANNELS + P2_CHANNELS
+        implemented.forEach { type ->
+            byType.putIfAbsent(type, PushChannelConfig(type, false, emptyMap()))
+        }
+        return implemented.map { byType.getValue(it) }
+    }
+
+    fun setPushChannels(c: Context, list: List<PushChannelConfig>) {
+        val arr = JSONArray()
+        list.forEach { arr.put(it.toJson()) }
+        sp(c).edit().putString(KEY_PUSH_CHANNELS_JSON, arr.toString()).apply()
+    }
+
+    /** 更新单个通道配置（保留其余通道）。 */
+    fun setPushChannel(c: Context, config: PushChannelConfig) {
+        val cur = pushChannels(c).toMutableList()
+        val idx = cur.indexOfFirst { it.type == config.type }
+        if (idx >= 0) cur[idx] = config else cur.add(config)
+        setPushChannels(c, cur)
+    }
+
+    fun pushEventEnabled(c: Context, event: PushEvent): Boolean {
+        val raw = sp(c).getString(KEY_PUSH_EVENTS_JSON, null)
+        val o = runCatching { raw?.let { JSONObject(it) } }.getOrNull()
+            ?: return event.defaultEnabled
+        return o.optBoolean(event.key, event.defaultEnabled)
+    }
+
+    fun setPushEventEnabled(c: Context, event: PushEvent, v: Boolean) {
+        val raw = sp(c).getString(KEY_PUSH_EVENTS_JSON, null)
+        val o = runCatching { raw?.let { JSONObject(it) } }.getOrNull() ?: JSONObject()
+        o.put(event.key, v)
+        sp(c).edit().putString(KEY_PUSH_EVENTS_JSON, o.toString()).apply()
+    }
+
+    /** 读取某通道最近一次发送结果；无记录返回 null。 */
+    fun pushStatus(c: Context, type: PushChannelType): PushSendStatus? {
+        val raw = sp(c).getString(KEY_PUSH_STATUS_JSON, null) ?: return null
+        val o = runCatching { JSONObject(raw) }.getOrNull() ?: return null
+        return PushSendStatus.fromJson(o.optJSONObject(type.key))
+    }
+
+    /** 回写某通道最近一次发送结果（仅本地展示，不上传）。 */
+    fun setPushStatus(c: Context, type: PushChannelType, ok: Boolean, message: String) {
+        val raw = sp(c).getString(KEY_PUSH_STATUS_JSON, null)
+        val o = runCatching { raw?.let { JSONObject(it) } }.getOrNull() ?: JSONObject()
+        o.put(type.key, PushSendStatus(ok, System.currentTimeMillis(), message).toJson())
+        sp(c).edit().putString(KEY_PUSH_STATUS_JSON, o.toString()).apply()
+    }
+
+    /** 读取重发队列（首发失败后等待重试的条目）。 */
+    fun pushRetryQueue(c: Context): List<PushRetryItem> {
+        val raw = sp(c).getString(KEY_PUSH_RETRY_QUEUE_JSON, null) ?: return emptyList()
+        val arr = runCatching { JSONArray(raw) }.getOrNull() ?: return emptyList()
+        val list = mutableListOf<PushRetryItem>()
+        for (i in 0 until arr.length()) {
+            PushRetryItem.fromJson(arr.optJSONObject(i))?.let { list.add(it) }
+        }
+        return list
+    }
+
+    fun setPushRetryQueue(c: Context, list: List<PushRetryItem>) {
+        val arr = JSONArray()
+        list.forEach { arr.put(it.toJson()) }
+        sp(c).edit().putString(KEY_PUSH_RETRY_QUEUE_JSON, arr.toString()).apply()
+    }
+
+    /** 入队一条待重发消息；同指纹去重，超上限丢弃最旧条目。 */
+    fun enqueuePushRetry(c: Context, item: PushRetryItem) {
+        val cur = pushRetryQueue(c).toMutableList()
+        if (cur.any { it.fingerprint() == item.fingerprint() }) return
+        cur.add(item)
+        val trimmed = if (cur.size > PUSH_RETRY_QUEUE_MAX) cur.takeLast(PUSH_RETRY_QUEUE_MAX) else cur
+        setPushRetryQueue(c, trimmed)
+    }
+
+    /** 读取发送历史（最新在前）。 */
+    fun pushHistory(c: Context): List<PushRecord> {
+        val raw = sp(c).getString(KEY_PUSH_HISTORY_JSON, null) ?: return emptyList()
+        val arr = runCatching { JSONArray(raw) }.getOrNull() ?: return emptyList()
+        val list = mutableListOf<PushRecord>()
+        for (i in 0 until arr.length()) {
+            PushRecord.fromJson(arr.optJSONObject(i))?.let { list.add(it) }
+        }
+        return list
+    }
+
+    /** 追加一条发送记录；新记录置于头部，超上限丢弃最旧。 */
+    fun appendPushRecord(c: Context, record: PushRecord) {
+        val cur = pushHistory(c).toMutableList()
+        cur.add(0, record)
+        val trimmed = if (cur.size > PUSH_HISTORY_MAX) cur.take(PUSH_HISTORY_MAX) else cur
+        val arr = JSONArray()
+        trimmed.forEach { arr.put(it.toJson()) }
+        sp(c).edit().putString(KEY_PUSH_HISTORY_JSON, arr.toString()).apply()
+    }
+
+    fun clearPushHistory(c: Context) {
+        sp(c).edit().remove(KEY_PUSH_HISTORY_JSON).apply()
+    }
 
     fun isTodayCheckedIn(context: Context): Boolean = isDayChecked(context, todayNaturalStr())
 }

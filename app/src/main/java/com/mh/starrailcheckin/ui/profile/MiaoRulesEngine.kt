@@ -52,10 +52,9 @@ internal object MiaoRulesEngine {
 
     fun resolveCharName(d: DetailUi): String? {
         val characters = rules?.optJSONObject("characters") ?: return null
-        val name = d.name.trim()
-        if (characters.has(name) || isMissing(name)) return name
-        val withoutSuffix = name.substringBefore("（").substringBefore("(")
-        if (characters.has(withoutSuffix) || isMissing(withoutSuffix)) return withoutSuffix
+        for (candidate in normalizeNames(d.name)) {
+            if (characters.has(candidate) || isMissing(candidate)) return candidate
+        }
         // 上游名称可能与游戏内名称不完全一致（如「银狼 LV.999」对「银狼LV.999」），
         // 角色 ID 在规则中唯一，按 ID 兜底最可靠。
         val iterator = characters.keys()
@@ -65,6 +64,15 @@ internal object MiaoRulesEngine {
             if (id == d.aid.toString()) return candidate
         }
         return null
+    }
+
+    /** 把游戏内/Enka 原始角色名展开为多种归一化候选：去括号备注、去等级后缀、去空白。 */
+    private fun normalizeNames(raw: String): List<String> {
+        val base = raw.trim()
+        val noParen = base.substringBefore("（").substringBefore("(")
+        val noLevel = Regex("""\s*[Ll][Vv]\.?\s*\d+.*$""").replace(noParen, "")
+        val noSpace = noLevel.replace(" ", "").replace("　", "")
+        return listOf(base, noParen, noLevel, noSpace).filter { it.isNotBlank() }.distinct()
     }
 
     private fun isMissing(charName: String): Boolean {

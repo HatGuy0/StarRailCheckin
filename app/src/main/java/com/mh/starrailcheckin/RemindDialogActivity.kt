@@ -14,8 +14,13 @@ import android.view.View
 import android.view.WindowManager
 import androidx.activity.compose.setContent
 import androidx.appcompat.app.AppCompatActivity
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import com.mh.starrailcheckin.ui.components.NavEventOwnerHost
 import com.mh.starrailcheckin.ui.remind.RemindGlassDialog
@@ -232,6 +237,7 @@ class RemindDialogActivity : AppCompatActivity() {
         val background = loadCardBackground()
 
         setContent {
+            val density = androidx.compose.ui.platform.LocalDensity.current
             NavEventOwnerHost {
                 StarRailCheckinTheme {
                     Scaffold(
@@ -358,7 +364,9 @@ class RemindDialogActivity : AppCompatActivity() {
         Handler(Looper.getMainLooper()).postDelayed({
             if (lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
                 shownConfirmed = true
+                if (!manualTest && fromAlarm) Prefs.incRemindShown(this)
                 if (!manualTest) Prefs.setTodayReminded(this, true)
+                if (!manualTest) AlarmHelper.scheduleCheckinRemind(this)
                 NotifyHelper.cancelRemindNotification(this)
                 // 弹窗已上屏：后台启动 Activity 豁免已用完，非常驻模式下回收临时前台服务，避免后台常驻占用
                 if (!Prefs.keepNotifyEnabled(this)) {

@@ -32,9 +32,11 @@ class StaminaWorker(appContext: Context, params: WorkerParameters) : CoroutineWo
             runCatching { StaminaMonitor.check(ctx) }.exceptionOrNull()
         }
         return if (failure != null) {
+            Prefs.setTaskError(ctx, Prefs.TASK_STAMINA, failure.message ?: failure.javaClass.simpleName)
             LogHelper.e("StaminaWorker", "体力检查失败，安排退避重试", failure)
             Result.retry()
         } else {
+            Prefs.clearTaskError(ctx, Prefs.TASK_STAMINA)
             LogHelper.i("StaminaWorker", "体力/派遣检查完成")
             Result.success()
         }
@@ -44,10 +46,11 @@ class StaminaWorker(appContext: Context, params: WorkerParameters) : CoroutineWo
         private const val UNIQUE = "starrail_stamina_worker"
 
         /**
-         * WM 节拍（分钟）。体力/派遣业务节流默认 10min（5–120），保持 15min 贴近业务粒度，
-         * 不拉长：体力恢复与派遣完成有较强时效，拉长可能错过提醒窗口。
+         * WM 节拍（分钟）。与签到/Cookie 对齐到 60min，减少进程存活时的空唤醒；
+         * 体力/派遣提醒的及时性由 Alarm 60min 周期兜底栈与 NetworkMonitor 联网补跑保证，
+         * WM 仅作进程被杀后的系统托管兜底。业务节流在 [StaminaMonitor] 内部按间隔守卫。
          */
-        private const val INTERVAL_MIN = 15L
+        private const val INTERVAL_MIN = 60L
 
         private val networkConstraints = Constraints.Builder()
             .setRequiredNetworkType(NetworkType.CONNECTED)

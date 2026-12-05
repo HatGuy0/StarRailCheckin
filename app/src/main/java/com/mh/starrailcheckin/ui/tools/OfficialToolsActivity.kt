@@ -1,9 +1,10 @@
 package com.mh.starrailcheckin.ui.tools
 
+import com.mh.starrailcheckin.ui.components.snack
 import android.annotation.SuppressLint
 import android.app.Dialog
 import android.content.Intent
-import android.graphics.Color
+import android.graphics.Color as AndroidColor
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -19,21 +20,51 @@ import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
-import android.widget.Button
 import android.widget.FrameLayout
-import android.widget.ProgressBar
 import android.widget.TextView
-import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
+import androidx.activity.compose.setContent
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
-import androidx.core.view.ViewCompat
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import com.mh.starrailcheckin.R
+import com.mh.starrailcheckin.ui.glass.GlassDialogPillButton
+import com.mh.starrailcheckin.ui.glass.GlassDialogButtonRow
+import com.mh.starrailcheckin.ui.glass.GlassDialogBody
+import com.mh.starrailcheckin.ui.glass.GlassDialog
+import com.mh.starrailcheckin.ui.glass.GlassActivityShell
 import com.mh.starrailcheckin.network.ApiHosts
 import com.mh.starrailcheckin.util.Prefs
+import top.yukonga.miuix.kmp.basic.LinearProgressIndicator
+import top.yukonga.miuix.kmp.basic.ProgressIndicatorDefaults
+import top.yukonga.miuix.kmp.basic.Text
+import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 /**
  * 官方「工具集合页」内嵌页。
@@ -87,10 +118,24 @@ class OfficialToolsActivity : AppCompatActivity() {
     }
 
     private lateinit var webView: WebView
-    private lateinit var progressBar: ProgressBar
-    private lateinit var errorPanel: View
-    private lateinit var errorText: TextView
-    private lateinit var backChip: TextView
+
+    // 外壳进度 / 错误面板状态（Compose 渲染，WebView 回调内赋值）
+    private var progressPercent by mutableStateOf(0)
+    private var progressVisible by mutableStateOf(false)
+    private var errorVisible by mutableStateOf(false)
+
+    // WebView 的 JS 弹窗改由玻璃弹窗承载（系统 AlertDialog 与全局视觉不一致）
+    private var jsMessage by mutableStateOf<String?>(null)
+    private var jsCancelable by mutableStateOf(false)
+    private var jsResult: android.webkit.JsResult? = null
+
+    private fun resolveJsDialog(confirm: Boolean) {
+        val r = jsResult
+        jsResult = null
+        jsMessage = null
+        if (confirm) r?.confirm() else r?.cancel()
+    }
+    private var errorMessage by mutableStateOf("")
 
     private data class Popup(
         val dialog: Dialog,
@@ -120,25 +165,12 @@ class OfficialToolsActivity : AppCompatActivity() {
 
         CookieManager.getInstance().setAcceptCookie(true)
 
-        setContentView(R.layout.activity_official_tools)
-        val root = findViewById<View>(R.id.root)
-        backChip = findViewById(R.id.backChip)
-        ViewCompat.setOnApplyWindowInsetsListener(root) { _, insets ->
-            // 状态栏/导航栏已隐藏，只避开刘海区域，避免按钮被裁切
-            val cutout = insets.getInsets(WindowInsetsCompat.Type.displayCutout())
-            backChip.translationX = cutout.left.toFloat()
-            backChip.translationY = -cutout.bottom.toFloat()
-            insets
-        }
-
-        webView = findViewById(R.id.webView)
-        progressBar = findViewById(R.id.progressBar)
-        errorPanel = findViewById(R.id.errorPanel)
-        errorText = findViewById(R.id.errorText)
-
+        webView = WebView(this)
         applySettings(webView)
         CookieManager.getInstance().setAcceptThirdPartyCookies(webView, true)
         WebView.setWebContentsDebuggingEnabled(false)
+
+        setContent { ToolsShell() }
 
         webView.webViewClient = object : WebViewClient() {
             override fun shouldOverrideUrlLoading(
@@ -148,8 +180,8 @@ class OfficialToolsActivity : AppCompatActivity() {
 
             override fun onPageStarted(view: WebView?, url: String?, favicon: android.graphics.Bitmap?) {
                 if (view !== webView) return
-                errorPanel.visibility = View.GONE
-                progressBar.visibility = View.VISIBLE
+                errorVisible = false
+                progressVisible = true
                 if (url != null && isLoginUrl(url)) {
                     loginSeen = true
                     loginReloaded = false
@@ -159,7 +191,7 @@ class OfficialToolsActivity : AppCompatActivity() {
             override fun onPageFinished(view: WebView?, url: String?) {
                 val wv = view ?: return
                 if (wv !== webView) return
-                progressBar.visibility = View.GONE
+                progressVisible = false
                 CookieManager.getInstance().flush()
                 syncAuthCookies {
                     // 等 Cookie 桥接完成后再刷新，否则页面仍会带着旧会话请求
@@ -178,17 +210,17 @@ class OfficialToolsActivity : AppCompatActivity() {
                 if (view !== webView || request?.isForMainFrame != true) return
                 val code = error?.errorCode ?: 0
                 if (code == -3) return // ERR_ABORTED：重定向/中断，不当作失败
-                progressBar.visibility = View.GONE
-                errorText.text = "页面加载失败（${error?.description ?: "网络异常"}），请检查网络后重试"
-                errorPanel.visibility = View.VISIBLE
+                progressVisible = false
+                errorMessage = "页面加载失败（${error?.description ?: "网络异常"}），请检查网络后重试"
+                errorVisible = true
             }
         }
 
         webView.webChromeClient = object : WebChromeClient() {
             override fun onProgressChanged(view: WebView?, newProgress: Int) {
                 if (view === webView) {
-                    progressBar.progress = newProgress
-                    progressBar.visibility = if (newProgress >= 100) View.GONE else View.VISIBLE
+                    progressPercent = newProgress
+                    progressVisible = newProgress < 100
                 }
             }
 
@@ -218,11 +250,9 @@ class OfficialToolsActivity : AppCompatActivity() {
                 message: String?,
                 result: android.webkit.JsResult?
             ): Boolean {
-                AlertDialog.Builder(this@OfficialToolsActivity)
-                    .setMessage(message)
-                    .setPositiveButton("确定") { _, _ -> result?.confirm() }
-                    .setCancelable(false)
-                    .show()
+                jsResult = result
+                jsCancelable = false
+                jsMessage = message.orEmpty()
                 return true
             }
 
@@ -232,12 +262,9 @@ class OfficialToolsActivity : AppCompatActivity() {
                 message: String?,
                 result: android.webkit.JsResult?
             ): Boolean {
-                AlertDialog.Builder(this@OfficialToolsActivity)
-                    .setMessage(message)
-                    .setPositiveButton("确定") { _, _ -> result?.confirm() }
-                    .setNegativeButton("取消") { _, _ -> result?.cancel() }
-                    .setCancelable(false)
-                    .show()
+                jsResult = result
+                jsCancelable = true
+                jsMessage = message.orEmpty()
                 return true
             }
         }
@@ -245,15 +272,6 @@ class OfficialToolsActivity : AppCompatActivity() {
         webView.setDownloadListener { url, _, _, _, _ ->
             openExternal(Uri.parse(url))
         }
-
-        findViewById<Button>(R.id.retryButton).setOnClickListener {
-            errorPanel.visibility = View.GONE
-            loadHome()
-        }
-        findViewById<Button>(R.id.browserButton).setOnClickListener {
-            openExternal(Uri.parse(TOOL_URL))
-        }
-        findViewById<TextView>(R.id.backChip).setOnClickListener { finish() }
 
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
@@ -278,7 +296,7 @@ class OfficialToolsActivity : AppCompatActivity() {
     }
 
     private fun loadHome() {
-        errorPanel.visibility = View.GONE
+        errorVisible = false
         webView.loadUrl(TOOL_URL, mapOf("Referer" to REFERER))
     }
 
@@ -305,7 +323,7 @@ class OfficialToolsActivity : AppCompatActivity() {
         wv.isHorizontalScrollBarEnabled = false
         wv.isVerticalScrollBarEnabled = false
         wv.overScrollMode = View.OVER_SCROLL_NEVER
-        wv.setBackgroundColor(Color.BLACK)
+        wv.setBackgroundColor(AndroidColor.BLACK)
     }
 
     /** 把 App 已登录 Cookie 预置到 .miyoushe.com / .mihoyo.com，进页面即登录态。 */
@@ -434,7 +452,7 @@ class OfficialToolsActivity : AppCompatActivity() {
             if (!fallback.isNullOrBlank()) {
                 webView.loadUrl(fallback)
             } else {
-                Toast.makeText(this, "未找到可打开该链接的应用", Toast.LENGTH_SHORT).show()
+                snack(this, "未找到可打开该链接的应用")
             }
             true
         }
@@ -513,7 +531,7 @@ class OfficialToolsActivity : AppCompatActivity() {
             val close = TextView(this).apply {
                 text = "×"
                 textSize = 20f
-                setTextColor(Color.WHITE)
+                setTextColor(AndroidColor.WHITE)
                 gravity = Gravity.CENTER
                 setBackgroundResource(R.drawable.bg_web_chip)
                 setOnClickListener { dialog.dismiss() }
@@ -563,6 +581,98 @@ class OfficialToolsActivity : AppCompatActivity() {
             url.contains("user.mihoyo.com")
 
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
+
+    /** 外壳 Compose 层：WebView 铺满 + 顶部进度条 + 中央错误面板 + 左下返回 Chip。 */
+    @Composable
+    private fun ToolsShell() {
+        GlassActivityShell {
+        Box(Modifier.fillMaxSize().background(Color(0xFF0B0F1A))) {
+            AndroidView(factory = { webView }, modifier = Modifier.fillMaxSize())
+
+            if (progressVisible) {
+                LinearProgressIndicator(
+                    progress = { progressPercent / 100f },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .align(Alignment.TopCenter),
+                    height = 4.dp,
+                    colors = ProgressIndicatorDefaults.progressIndicatorColors(
+                        foregroundColor = Color(0xFFB39CFF),
+                        backgroundColor = Color(0x33101828)
+                    )
+                )
+            }
+
+            if (errorVisible) {
+                Column(
+                    modifier = Modifier
+                        .align(Alignment.Center)
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(Color(0xEE111827))
+                        .padding(24.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Text(
+                        text = errorMessage,
+                        color = Color.White,
+                        style = MiuixTheme.textStyles.body2,
+                    )
+                    Spacer(Modifier.height(16.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        ShellButton("重试") { loadHome() }
+                        ShellButton("用浏览器打开") { openExternal(Uri.parse(TOOL_URL)) }
+                    }
+                }
+            }
+
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomStart)
+                    .navigationBarsPadding()
+                    .padding(12.dp)
+                    .clip(RoundedCornerShape(20.dp))
+                    .background(Color(0x99000000))
+                    .clickable { finish() }
+                    .padding(horizontal = 14.dp, vertical = 8.dp)
+            ) {
+                Text(text = "← 返回", color = Color.White, style = MiuixTheme.textStyles.footnote1)
+            }
+        }
+
+        jsMessage?.let { msg ->
+            GlassDialog(
+                show = true,
+                title = if (jsCancelable) "确认" else "提示",
+                onDismissRequest = { resolveJsDialog(false) },
+                content = {
+                    GlassDialogBody(text = msg)
+                    if (jsCancelable) {
+                        GlassDialogButtonRow(
+                            confirmText = "确定",
+                            onConfirm = { resolveJsDialog(true) },
+                            onDismiss = { resolveJsDialog(false) }
+                        )
+                    } else {
+                        GlassDialogPillButton(text = "确定", primary = true, onClick = { resolveJsDialog(true) })
+                    }
+                }
+            )
+        }
+        }
+    }
+
+    @Composable
+    private fun ShellButton(text: String, onClick: () -> Unit) {
+        Box(
+            modifier = Modifier
+                .clip(RoundedCornerShape(10.dp))
+                .background(Color(0xFF2D3550))
+                .clickable { onClick() }
+                .padding(horizontal = 16.dp, vertical = 8.dp)
+        ) {
+            Text(text = text, color = Color.White, style = MiuixTheme.textStyles.footnote1)
+        }
+    }
 
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)

@@ -1,16 +1,18 @@
 package com.mh.starrailcheckin.ui.profile
 
+import com.mh.starrailcheckin.ui.components.snack
 import android.app.Activity
-import com.mh.starrailcheckin.util.BitmapSampler
 import android.os.Bundle
-import android.widget.ImageView
+import com.mh.starrailcheckin.util.BitmapSampler
 import android.widget.Toast
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.appcompat.app.AppCompatActivity
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -36,8 +38,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -51,22 +55,24 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.view.WindowInsetsControllerCompat
 import com.mh.starrailcheckin.R
+import com.mh.starrailcheckin.ui.glass.GlassFixedTopBarHost
+import top.yukonga.miuix.kmp.glass.GlassIconButton
 import com.mh.starrailcheckin.network.MicaApi
+import com.mh.starrailcheckin.ui.navigation.AppRoute
+import com.mh.starrailcheckin.ui.adaptive.rememberIsExpanded
+import com.mh.starrailcheckin.ui.components.AsyncImageView
 import com.mh.starrailcheckin.ui.components.EmptyState
 import com.mh.starrailcheckin.ui.components.ErrorState
 import com.mh.starrailcheckin.ui.components.LoadingState
 import com.mh.starrailcheckin.ui.components.NavEventOwnerHost
-import com.mh.starrailcheckin.ui.theme.DarkBackgroundGradient
-import com.mh.starrailcheckin.ui.theme.LightBackgroundGradient
+import com.mh.starrailcheckin.ui.theme.appBackgroundGradient
 import com.mh.starrailcheckin.ui.theme.LocalAppDarkTheme
 import com.mh.starrailcheckin.ui.theme.StarRailCheckinTheme
 import com.mh.starrailcheckin.util.LogHelper
@@ -74,11 +80,17 @@ import com.mh.starrailcheckin.util.Prefs
 import com.mh.starrailcheckin.util.UiError
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import top.yukonga.miuix.kmp.basic.IconButton
+import top.yukonga.miuix.kmp.basic.Badge
 import top.yukonga.miuix.kmp.basic.Scaffold
+import top.yukonga.miuix.kmp.basic.Icon
+import androidx.compose.ui.res.painterResource
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextButton
+import top.yukonga.miuix.kmp.basic.TextField
 import top.yukonga.miuix.kmp.theme.MiuixTheme
+import com.mh.starrailcheckin.ui.theme.AppSymbols
+import top.yukonga.miuix.kmp.basic.InputField
+import top.yukonga.miuix.kmp.basic.SearchBar
 
 /**
  * 全角色面板查询（Cookie 战绩接口）：角色选择页。
@@ -96,7 +108,7 @@ class AllCharactersActivity : AppCompatActivity() {
                         containerColor = Color.Transparent,
                         contentWindowInsets = WindowInsets(0, 0, 0, 0)
                     ) {
-                        AllCharactersScreen(onBack = { finish() })
+                        AllCharactersScreen(onBack = { finish() }, onNavigate = { })
                     }
                 }
             }
@@ -120,8 +132,19 @@ private val PATHS = listOf(
     "Elation" to "Elation"
 )
 
+/** 练度筛选：与元素/命途/关键字条件叠加。 */
+private enum class FitFilter(
+    val label: String,
+    val matches: (MicaApi.AvatarSummary) -> Boolean
+) {
+    ALL("全部", { true }),
+    HIGH_LEVEL("等级≥70", { it.level >= 70 }),
+    CONS("有星魂", { it.rank > 0 }),
+    HAS_LC("带光锥", { it.lcId > 0 })
+}
+
 @Composable
-private fun AllCharactersScreen(onBack: () -> Unit) {
+internal fun AllCharactersScreen(onBack: () -> Unit, onNavigate: (AppRoute) -> Unit) {
     val context = LocalContext.current
     val dark = LocalAppDarkTheme.current
     val view = LocalView.current
@@ -141,6 +164,8 @@ private fun AllCharactersScreen(onBack: () -> Unit) {
 
     var selectedElement by remember { mutableStateOf<String?>(null) }
     var selectedPath by remember { mutableStateOf<String?>(null) }
+    var query by remember { mutableStateOf("") }
+    var fitFilter by remember { mutableStateOf(FitFilter.ALL) }
 
     LaunchedEffect(reload) {
         if (!loggedIn) { loading = false; return@LaunchedEffect }
@@ -155,59 +180,144 @@ private fun AllCharactersScreen(onBack: () -> Unit) {
                 .onFailure {
                     LogHelper.e("AllChar", "全角色列表加载失败", it)
                     if (avatars == null) error = UiError.message(it, "加载失败")
-                    else Toast.makeText(context, UiError.message(it, "刷新失败"), Toast.LENGTH_SHORT).show()
+                    else snack(context, UiError.message(it, "刷新失败"))
                 }
         }
         loading = false
     }
 
-    val filtered = remember(avatars, selectedElement, selectedPath) {
+    val filtered = remember(avatars, selectedElement, selectedPath, query, fitFilter) {
+        val kw = query.trim().replace(" ", "").lowercase()
         avatars.orEmpty().filter { a ->
-            (selectedElement == null || EnkaNameMap.charElement(a.id) == selectedElement) &&
-                (selectedPath == null || EnkaNameMap.charPath(a.id) == selectedPath)
+            val name = EnkaNameMap.charName(a.id).let {
+                if (it.isBlank() || it.contains("{NICKNAME}", ignoreCase = true)) "开拓者" else it
+            }
+            (kw.isBlank() || name.replace(" ", "").lowercase().contains(kw)) &&
+                (selectedElement == null || EnkaNameMap.charElement(a.id) == selectedElement) &&
+                (selectedPath == null || EnkaNameMap.charPath(a.id) == selectedPath) &&
+                fitFilter.matches(a)
         }.sortedWith(compareByDescending<MicaApi.AvatarSummary> { it.rarity }.thenByDescending { it.level })
     }
 
-    val gradient = remember(dark) {
-        Brush.verticalGradient(if (dark) DarkBackgroundGradient else LightBackgroundGradient)
+    val bgColors = appBackgroundGradient(dark)
+    val gradient = remember(bgColors) { Brush.verticalGradient(bgColors) }
+
+    val isExpanded = rememberIsExpanded()
+    var selectedAvatarId by rememberSaveable { mutableIntStateOf(0) }
+
+    // 宽屏双栏：物理返回先收起右栏详情回列表，再按一次才退出；选中项随配置变更保留
+    BackHandler(enabled = isExpanded && selectedAvatarId > 0) {
+        // 弹窗优先：开着玻璃弹窗时返回只关弹窗
+        if (!com.mh.starrailcheckin.ui.glass.GlassDialogBack.closeIfShowing()) selectedAvatarId = 0
     }
 
+    if (isExpanded) {
+        Row(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(gradient)
+        ) {
+            CharacterListPane(
+                loggedIn = loggedIn,
+                loading = loading,
+                error = error,
+                filtered = filtered,
+                selectedElement = selectedElement,
+                onElementChange = { selectedElement = it },
+                selectedPath = selectedPath,
+                onPathChange = { selectedPath = it },
+                query = query,
+                onQueryChange = { query = it },
+                fitFilter = fitFilter,
+                onFitChange = { fitFilter = it },
+                onRefresh = { if (loggedIn && !loading) { forceNext = true; reload++ } },
+                onCardClick = { selectedAvatarId = it },
+                onBack = onBack,
+                gridColumns = 2,
+                modifier = Modifier.width(340.dp).fillMaxHeight()
+            )
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxHeight()
+            ) {
+                if (selectedAvatarId > 0) {
+                    AvatarDetailScreen(avatarId = selectedAvatarId, onBack = {})
+                } else {
+                    EmptyState("选择左侧角色查看详情", modifier = Modifier.fillMaxSize())
+                }
+            }
+        }
+    } else {
+        CharacterListPane(
+            loggedIn = loggedIn,
+            loading = loading,
+            error = error,
+            filtered = filtered,
+            selectedElement = selectedElement,
+            onElementChange = { selectedElement = it },
+            selectedPath = selectedPath,
+            onPathChange = { selectedPath = it },
+            query = query,
+            onQueryChange = { query = it },
+            fitFilter = fitFilter,
+            onFitChange = { fitFilter = it },
+            onRefresh = { if (loggedIn && !loading) { forceNext = true; reload++ } },
+            onCardClick = { id ->
+                onNavigate(AppRoute.AvatarDetail(id))
+            },
+            onBack = onBack,
+            gridColumns = 3,
+            modifier = Modifier.fillMaxSize()
+        )
+    }
+}
+
+
+/** 角色列表列（顶栏 + 筛选 + 搜索 + 网格）；窄屏独占整屏，宽屏作为左栏。 */
+@Composable
+private fun CharacterListPane(
+    loggedIn: Boolean,
+    loading: Boolean,
+    error: String?,
+    filtered: List<MicaApi.AvatarSummary>,
+    selectedElement: String?,
+    onElementChange: (String?) -> Unit,
+    selectedPath: String?,
+    onPathChange: (String?) -> Unit,
+    query: String,
+    onQueryChange: (String) -> Unit,
+    fitFilter: FitFilter,
+    onFitChange: (FitFilter) -> Unit,
+    onRefresh: () -> Unit,
+    onCardClick: (Int) -> Unit,
+    onBack: () -> Unit,
+    gridColumns: Int,
+    modifier: Modifier = Modifier
+) {
+    val dark = LocalAppDarkTheme.current
+    val bgColors = appBackgroundGradient(dark)
+    val paneGradient = remember(bgColors) { Brush.verticalGradient(bgColors) }
+    GlassFixedTopBarHost(
+        title = "全部角色",
+        onBack = onBack,
+        modifier = Modifier.background(paneGradient),
+        actions = {
+            GlassIconButton(onClick = onRefresh) {
+                Icon(
+                    imageVector = AppSymbols.refresh,
+                    contentDescription = "刷新",
+                    modifier = Modifier.size(22.dp)
+                )
+            }
+        }
+    ) { topInset ->
     Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(gradient)
-            .statusBarsPadding()
+        modifier = modifier
             .navigationBarsPadding()
             .padding(horizontal = 12.dp)
     ) {
-        // 顶栏：返回 + 标题 + 手动刷新
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            IconButton(onClick = onBack) {
-                top.yukonga.miuix.kmp.basic.Icon(
-                    painter = painterResource(R.drawable.ic_back),
-                    contentDescription = "返回",
-                    tint = MiuixTheme.colorScheme.onBackground
-                )
-            }
-            Spacer(modifier = Modifier.width(4.dp))
-            Text(
-                "全部角色",
-                style = MiuixTheme.textStyles.title3,
-                fontWeight = FontWeight.Bold,
-                color = MiuixTheme.colorScheme.onBackground,
-                modifier = Modifier.weight(1f),
-                textAlign = TextAlign.Center
-            )
-            TextButton(
-                text = "刷新",
-                onClick = {
-                    if (loggedIn && !loading) { forceNext = true; reload++ }
-                }
-            )
-        }
+        Spacer(Modifier.height(topInset))
 
         if (!loggedIn) {
             EmptyState("需要登录且获取到 Cookie 后使用\n请在「我的」页登录米游社账号", modifier = Modifier.fillMaxSize())
@@ -222,12 +332,12 @@ private fun AllCharactersScreen(onBack: () -> Unit) {
                 .padding(vertical = 4.dp),
             horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            FilterCircle(selected = selectedElement == null, onClick = { selectedElement = null }) {
+            FilterCircle(selected = selectedElement == null, onClick = { onElementChange(null) }) {
                 AllGridIcon(selected = selectedElement == null)
             }
             ELEMENTS.forEach { e ->
                 FilterCircle(selected = selectedElement == e, onClick = {
-                    selectedElement = if (selectedElement == e) null else e
+                    onElementChange(if (selectedElement == e) null else e)
                 }) {
                     AssetIcon("filter/element_$e.png", EnkaNameMap.elementNameOf(e), selectedElement == e)
                 }
@@ -242,12 +352,12 @@ private fun AllCharactersScreen(onBack: () -> Unit) {
                 .padding(vertical = 4.dp),
             horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            FilterCircle(selected = selectedPath == null, onClick = { selectedPath = null }) {
+            FilterCircle(selected = selectedPath == null, onClick = { onPathChange(null) }) {
                 AllGridIcon(selected = selectedPath == null)
             }
             PATHS.forEach { (code, icon) ->
                 FilterCircle(selected = selectedPath == code, onClick = {
-                    selectedPath = if (selectedPath == code) null else code
+                    onPathChange(if (selectedPath == code) null else code)
                 }) {
                     AssetIcon(
                         assetPath = "filter/path_$icon.png",
@@ -262,27 +372,101 @@ private fun AllCharactersScreen(onBack: () -> Unit) {
 
         Spacer(modifier = Modifier.height(4.dp))
 
+        // 角色名关键字搜索：官方 SearchBar（输入框走 InputField，聚焦展开、返回键收起）
+        var searchExpanded by remember { mutableStateOf(false) }
+        SearchBar(
+            inputField = {
+                InputField(
+                    query = query,
+                    onQueryChange = onQueryChange,
+                    onSearch = { searchExpanded = false },
+                    expanded = searchExpanded,
+                    onExpandedChange = { searchExpanded = it },
+                    label = "搜索角色名",
+                    modifier = Modifier.fillMaxWidth()
+                )
+            },
+            onExpandedChange = { searchExpanded = it },
+            expanded = searchExpanded,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(vertical = 4.dp),
+            outsideEndAction = {
+                Text(
+                    text = "取消",
+                    style = MiuixTheme.textStyles.main,
+                    color = MiuixTheme.colorScheme.primary,
+                    modifier = Modifier
+                        .clickable {
+                            searchExpanded = false
+                            onQueryChange("")
+                        }
+                        .padding(horizontal = 8.dp)
+                )
+            }
+        ) {}
+
+        // 练度筛选行（单选，与其他条件叠加）
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState())
+                .padding(vertical = 4.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            FitFilter.entries.forEach { filter ->
+                FitChip(
+                    label = filter.label,
+                    selected = fitFilter == filter,
+                    onClick = { onFitChange(filter) }
+                )
+            }
+        }
+
         when {
-            loading && avatars == null -> LoadingState(modifier = Modifier.fillMaxSize())
-            error != null && avatars == null -> ErrorState(
-                message = error ?: "加载失败",
-                onRetry = { forceNext = true; reload++ },
+            loading && filtered.isEmpty() -> LoadingState(modifier = Modifier.fillMaxSize())
+            error != null && filtered.isEmpty() -> ErrorState(
+                message = error,
+                onRetry = onRefresh,
                 modifier = Modifier.fillMaxSize()
             )
             filtered.isEmpty() -> EmptyState("该筛选条件下暂无角色")
             else -> {
                 LazyVerticalGrid(
-                    columns = GridCells.Fixed(3),
+                    columns = GridCells.Fixed(gridColumns),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     modifier = Modifier.fillMaxSize()
                 ) {
                     items(filtered, key = { it.id }) { a ->
-                        CharacterCard(a)
+                        CharacterCard(a) { onCardClick(a.id) }
                     }
                 }
             }
         }
+    }
+    }
+}
+
+/** 练度筛选文字条：未选中用 surfaceVariant、选中用主色 */
+@Composable
+private fun FitChip(label: String, selected: Boolean, onClick: () -> Unit) {
+    Box(
+        modifier = Modifier
+            .clip(RoundedCornerShape(16.dp))
+            .background(
+                if (selected) MiuixTheme.colorScheme.primary
+                else MiuixTheme.colorScheme.surfaceVariant
+            )
+            .clickable(onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 6.dp)
+    ) {
+        Text(
+            label,
+            style = MiuixTheme.textStyles.footnote2,
+            color = if (selected) MiuixTheme.colorScheme.onPrimary
+            else MiuixTheme.colorScheme.onSurfaceSecondary
+        )
     }
 }
 
@@ -363,18 +547,6 @@ private fun AssetIcon(
     }
 }
 
-/** Enka 图片加载器 → Compose 桥接（自带内存/磁盘缓存） */
-@Composable
-private fun EnkaImage(modifier: Modifier = Modifier, onLoad: (ImageView) -> Unit) {
-    AndroidView(
-        factory = { ctx ->
-            ImageView(ctx).apply { scaleType = ImageView.ScaleType.CENTER_CROP }
-        },
-        update = onLoad,
-        modifier = modifier
-    )
-}
-
 /** 立绘：自己解码 Bitmap 后用 Compose Image 渲染，确保内容严格裁剪在父容器内。 */
 @Composable
 private fun PortraitImage(aid: Int, modifier: Modifier = Modifier) {
@@ -399,7 +571,7 @@ private fun PortraitImage(aid: Int, modifier: Modifier = Modifier) {
 
 /** 角色卡片：左立绘（稀有度渐变底 + 元素/命途小标 + 名字），右信息区（等级/星魂/光锥） */
 @Composable
-private fun CharacterCard(a: MicaApi.AvatarSummary) {
+private fun CharacterCard(a: MicaApi.AvatarSummary, onClick: () -> Unit) {
     val context = LocalContext.current
     val rarity = if (a.rarity > 0) a.rarity else EnkaNameMap.charRarity(a.id).ifZero { 4 }
     val gradient = if (rarity >= 5) {
@@ -418,12 +590,7 @@ private fun CharacterCard(a: MicaApi.AvatarSummary) {
             .height(146.dp)
             .clip(RoundedCornerShape(10.dp))
             .background(MiuixTheme.colorScheme.surfaceContainer)
-            .clickable {
-                context.startActivity(
-                    android.content.Intent(context, AvatarDetailActivity::class.java)
-                        .putExtra(AvatarDetailActivity.EXTRA_AVATAR_ID, a.id)
-                )
-            }
+            .clickable(onClick = onClick)
     ) {
         // 左：立绘（严格裁剪在色块内，不允许溢出）
         Box(
@@ -451,7 +618,7 @@ private fun CharacterCard(a: MicaApi.AvatarSummary) {
             // 底部名字
             Text(
                 name,
-                fontSize = 11.sp,
+                style = MiuixTheme.textStyles.footnote2,
                 fontWeight = FontWeight.Bold,
                 color = Color.White,
                 maxLines = 1,
@@ -478,13 +645,13 @@ private fun CharacterCard(a: MicaApi.AvatarSummary) {
             ) {
                 Text(
                     "Lv.${a.level}",
-                    fontSize = 12.sp,
+                    style = MiuixTheme.textStyles.footnote1,
                     fontWeight = FontWeight.Bold,
                     color = MiuixTheme.colorScheme.onSurface,
                     maxLines = 1
                 )
                 Spacer(modifier = Modifier.weight(1f))
-                Text("✦${a.rank}", fontSize = 11.sp, color = MiuixTheme.colorScheme.onSurface, maxLines = 1)
+                Text("✦${a.rank}", style = MiuixTheme.textStyles.footnote2, color = MiuixTheme.colorScheme.onSurface, maxLines = 1)
             }
             if (a.lcId > 0) {
                 Text(
@@ -493,12 +660,12 @@ private fun CharacterCard(a: MicaApi.AvatarSummary) {
                     color = MiuixTheme.colorScheme.onSurfaceSecondary,
                     modifier = Modifier.padding(top = 6.dp)
                 )
-                EnkaImage(
+                AsyncImageView(
                     modifier = Modifier
                         .padding(top = 4.dp)
                         .size(42.dp)
                         .clip(RoundedCornerShape(5.dp)),
-                    onLoad = { iv -> EnkaImageLoader.loadLightCone(context, a.lcId, iv) }
+                    loader = { iv, onState -> EnkaImageLoader.loadLightCone(context, a.lcId, iv, onState) }
                 )
                 Row(modifier = Modifier.padding(top = 4.dp)) {
                     repeat(EnkaNameMap.lcRarity(a.lcId).coerceIn(1, 5)) {
@@ -517,18 +684,14 @@ private fun CharacterCard(a: MicaApi.AvatarSummary) {
     }
 }
 
-/** 卡片左上角的小圆形徽章底 */
+/** 卡片左上角的小圆形徽章：用官方 `Badge` 兜住，尺寸/形状/内边距与 Miuix 一致。 */
 @Composable
 private fun SmallBadge(content: @Composable () -> Unit) {
-    Box(
-        modifier = Modifier
-            .size(22.dp)
-            .clip(CircleShape)
-            .background(Color(0x66000000)),
-        contentAlignment = Alignment.Center
-    ) {
-        Box(modifier = Modifier.size(16.dp), contentAlignment = Alignment.Center) { content() }
-    }
+    Badge(
+        modifier = Modifier.size(22.dp),
+        containerColor = Color(0x66000000),
+        contentColor = Color.White
+    ) { content() }
 }
 
 private fun roman(n: Int): String = when (n) {

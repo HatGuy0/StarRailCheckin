@@ -1,281 +1,341 @@
 package com.mh.starrailcheckin.ui.gacha
 
-import org.json.JSONObject
-import java.text.SimpleDateFormat
 import java.util.Locale
 
 /**
- * 抽卡统计纯状态层：卡池分类、筛选、保底水位、指标与汇总文本全部在此计算，不触碰 View / Compose。
- * 口径与旧 GachaShowcaseActivity 完全一致。
+ * 抽卡统计纯状态层（P0 重写）。
+ *
+ * 口径对齐 woicc/star-rail-tools 的统计字段：总抽 / 出金 / UP 数 / 平均出金抽数 /
+ * UP 平均抽数 / 最小与最大抽数 / 星级分布 / 出金序列；歪判定改为「当期 UP 名单为准」。
+ * 不再输出任何欧非称号与评语，只给数值。
  */
-internal class GachaStats(val records: List<JSONObject>) {
+internal data class GoldEntry(
+    val name: String,
+    val itemId: String,
+    val pity: Int,
+    val epochMs: Long,
+    val isUp: Boolean?,      // true 未歪 / false 歪 / null 不判定
+    val bannerVersion: String
+)
 
-    private val timeFmt = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.CHINA)
+/** 单个版本维度的抽卡小计（用于「按版本」汇总，不做任何评语） */
+internal data class VersionStat(
+    val version: String,
+    val pulls: Int,
+    val five: Int,
+    val up: Int,
+    val lose: Int,
+    val avgPity: Double,
+    val isJudged: Boolean
+)
+
+/** 单池统计结果。 */
+internal data class PoolStats(
+    val pool: Int,
+    val totalPulls: Int,
+    val stars3: Int,
+    val stars4: Int,
+    val stars5: Int,
+    val golds: List<GoldEntry>,
+    val carry: Int,
+    val guaranteed: Boolean,
+    /** 历史最长连歪次数（仅判定过的池有意义） */
+    val loseStreakMax: Int = 0,
+    /** 历史最长连 UP 次数 */
+    val upStreakMax: Int = 0,
+    /** 当前连歪次数（>0 表示正处在大保底链上） */
+    val loseStreakNow: Int = 0
+) {
+    val fiveCount: Int get() = golds.size
+    val upCount: Int get() = golds.count { it.isUp == true }
+    val loseCount: Int get() = golds.count { it.isUp == false }
+    val unknownCount: Int get() = golds.count { it.isUp == null }
+    val avgPity: Double get() = if (golds.isEmpty()) 0.0 else golds.sumOf { it.pity }.toDouble() / golds.size
+    val upAvgPity: Double get() = if (upCount == 0) 0.0 else totalPulls.toDouble() / upCount
+    val bestPity: Int get() = golds.minOfOrNull { it.pity } ?: 0
+    val worstPity: Int get() = golds.maxOfOrNull { it.pity } ?: 0
+    val cap: Int get() = if (pool == WarpPlanner.POOL_LC) 80 else 90
+    val leftToGold: Int get() = (cap - carry).coerceAtLeast(0)
+    val isJudged: Boolean get() = pool == WarpPlanner.POOL_CHAR || pool == WarpPlanner.POOL_LC
+}
+
+internal data class GachaShowcaseBundle(
+    val stats: GachaStats,
+    val headerUid: String,
+    val headerRegion: String,
+    val recordsJson: String
+)
+
+internal class GachaStats(
+    val records: List<GachaRecord>,
+    val table: BannerTable = GachaBannerRepo.table
+) {
+
+    private val cache = HashMap<Int, PoolStats>()
 
     // ---------------- 卡池分类 ----------------
 
-    fun poolRecords(pool: Int): List<JSONObject> {
+    fun poolRecords(pool: Int): List<GachaRecord> {
         val types = poolFlatTypes(pool)
-        // records 为接口返回顺序(新→旧)；反转为旧→新即为真实抽卡顺序。
-        return records.filter { types.contains(it.optInt("gachaType")) }.reversed()
+        // 接口返回为新→旧，反转为旧→新即真实抽卡顺序
+        return records.filter { types.contains(it.gachaType) }.reversed()
     }
 
-    /** 该卡池中按时间正序的五星列表 */
-    fun fiveStars(pool: Int): List<JSONObject> =
-        poolRecords(pool).filter { it.optInt("rank") >= 5 }
+    fun stats(pool: Int): PoolStats = cache.getOrPut(pool) { compute(pool) }
 
-    fun isStandard(name: String?): Boolean =
-        WarpPlanner.STANDARD_CHARS.contains(name?.trim())
-
-    /** 当前某池距上一金之后已垫的抽数（旧→新顺序）。 */
-    fun carryOf(pool: Int): Int {
+    private fun compute(pool: Int): PoolStats {
+        val list = poolRecords(pool)
         var cur = 0
-        for (r in poolRecords(pool)) {
-            if (r.optInt("rank") >= 5) cur = 0 else cur += 1
+        var s3 = 0
+        var s4 = 0
+        var s5 = 0
+        val golds = ArrayList<GoldEntry>()
+        for (r in list) {
+            when {
+                r.rank >= 5 -> s5++
+                r.rank == 4 -> s4++
+                else -> s3++
+            }
+            cur++
+            if (r.rank >= 5) {
+                golds.add(
+                    GoldEntry(
+                        name = r.name,
+                        itemId = r.itemId,
+                        pity = cur,
+                        epochMs = r.epochMs,
+                        isUp = judge(r, pool),
+                        bannerVersion = bannerVersionOf(r, pool)
+                    )
+                )
+                cur = 0
+            }
         }
-        return cur
-    }
-
-    /** 角色池是否处于大保底：上一金为常驻（歪了）→ 下次五星必出 UP；无记录按小保底处理。 */
-    fun charGuaranteed(): Boolean {
-        val f = fiveStars(0)
-        if (f.isEmpty()) return false
-        return isStandard(f.last().optString("name"))
-    }
-
-    /** 角色池保底状态：上一金歪 → 大保底必 UP；未歪 → 小保底。 */
-    fun charBannerState(): String {
-        val f = fiveStars(0)
-        if (f.isEmpty()) return "暂无角色出金记录"
-        val last = f.last()
-        return if (isStandard(last.optString("name"))) "大保底 · 下次小保底必出 UP"
-        else "小保底 · 存在歪的可能"
-    }
-
-    // ---------------- 筛选 ----------------
-
-    /** 记录时间是否落在当前选择的时间范围内（无时间字段的历史数据默认保留）。 */
-    private fun withinTimeRange(r: JSONObject, timeFilter: Int): Boolean {
-        if (timeFilter == 0) return true
-        val ts = runCatching { timeFmt.parse(r.optString("time"))?.time ?: 0L }.getOrDefault(0L)
-        if (ts <= 0L) return true
-        val days = when (timeFilter) {
-            1 -> 7L
-            2 -> 30L
-            else -> 90L
+        var loseRun = 0
+        var upRun = 0
+        var loseMax = 0
+        var upMax = 0
+        for (g in golds) {
+            if (g.isUp == false) {
+                loseRun++
+                upRun = 0
+                if (loseRun > loseMax) loseMax = loseRun
+            } else if (g.isUp == true) {
+                upRun++
+                loseRun = 0
+                if (upRun > upMax) upMax = upRun
+            } else {
+                loseRun = 0
+                upRun = 0
+            }
         }
-        return ts >= System.currentTimeMillis() - days * 24L * 60L * 60L * 1000L
+        return PoolStats(
+            pool = pool,
+            totalPulls = list.size,
+            stars3 = s3,
+            stars4 = s4,
+            stars5 = s5,
+            golds = golds,
+            carry = cur,
+            guaranteed = golds.isNotEmpty() && golds.last().isUp == false,
+            loseStreakMax = loseMax,
+            upStreakMax = upMax,
+            loseStreakNow = loseRun
+        )
     }
 
-    /** 筛选后的展示条目：垫值行 + 五星行 + 四星行。 */
+    /**
+     * 达成率曲线：从当前水位/保底状态出发，再投 n 抽（n = 0..cap）拿到至少 [target] 个 UP 的概率。
+     * 用于「保底与规划」里的概率走势图。
+     */
+    fun upCurve(pool: Int, target: Int = 1): FloatArray {
+        if (pool != WarpPlanner.POOL_CHAR && pool != WarpPlanner.POOL_LC) return FloatArray(0)
+        val ps = stats(pool)
+        val p = PityParams.of(pool)
+        val curve = PityModel.cumulativeUpsProb(
+            p = p,
+            carry = ps.carry,
+            guaranteed = ps.guaranteed,
+            target = target,
+            maxPulls = ps.cap
+        )
+        return FloatArray(curve.size) { curve[it].toFloat() }
+    }
+
+    /** 单个版本的抽卡小计（版本按出金/记录所属卡池归到 BannerTable 的 version） */    fun versionStats(pool: Int): List<VersionStat> {
+        val types = poolFlatTypes(pool)
+        val byVersion = LinkedHashMap<String, MutableList<GachaRecord>>()
+        for (r in records) {
+            if (!types.contains(r.gachaType)) continue
+            val v = bannerVersionOf(r, pool).ifBlank { "其他" }
+            byVersion.getOrPut(v) { ArrayList() }.add(r)
+        }
+        val ordered = byVersion.entries.sortedBy { it.key }
+        val out = ArrayList<VersionStat>()
+        for ((v, list) in ordered) {
+            val pulls = list.size
+            val five = list.count { it.rank >= 5 }
+            var up = 0
+            var lose = 0
+            for (r in list) {
+                if (r.rank < 5) continue
+                when (judge(r, pool)) {
+                    true -> up++
+                    false -> lose++
+                    null -> Unit
+                }
+            }
+            out.add(
+                VersionStat(
+                    version = v,
+                    pulls = pulls,
+                    five = five,
+                    up = up,
+                    lose = lose,
+                    avgPity = if (five > 0) pulls.toDouble() / five else 0.0,
+                    isJudged = pool == WarpPlanner.POOL_CHAR || pool == WarpPlanner.POOL_LC
+                )
+            )
+        }
+        return out
+    }
+
+    /**
+     * 歪判定：角色池 / 光锥池以「当期 UP 名单」为准。
+     * 返回 null 表示不判定（无卡池信息、自选池、常驻/新手池）。
+     */
+    fun judge(r: GachaRecord, pool: Int): Boolean? {
+        if (pool != WarpPlanner.POOL_CHAR && pool != WarpPlanner.POOL_LC) return null
+        val type = if (pool == WarpPlanner.POOL_LC) BannerTable.TYPE_LC else BannerTable.TYPE_CHAR
+        val fromTable = table.isUp(type, r.name, r.epochMs)
+        if (fromTable != null) return fromTable
+        // 卡池表缺失时：角色池按「常驻名单」退一步，光锥池不猜
+        if (pool == WarpPlanner.POOL_CHAR) {
+            if (isStandard(r.name, r.epochMs)) return false
+            return null
+        }
+        return null
+    }
+
+    fun bannerVersionOf(r: GachaRecord, pool: Int): String {
+        if (r.epochMs <= 0L) return ""
+        val type = if (pool == WarpPlanner.POOL_LC) BannerTable.TYPE_LC else BannerTable.TYPE_CHAR
+        return table.activeBanners(type, r.epochMs).firstOrNull()?.version.orEmpty()
+    }
+
+    /** 该时间点属于常驻池五星名单（3.2 / 4.2 两次扩编按时间生效） */
+    fun isStandard(name: String?, timeMs: Long = Long.MAX_VALUE): Boolean {
+        val n = name?.trim().orEmpty()
+        if (n.isEmpty()) return false
+        val sets = table.standardCharsAt(if (timeMs == Long.MAX_VALUE) System.currentTimeMillis() else timeMs)
+        return if (sets.isNotEmpty()) sets.contains(n) else WarpPlanner.STANDARD_CHARS.contains(n)
+    }
+
+    fun fiveStars(pool: Int): List<GoldEntry> = stats(pool).golds
+
+    fun carryOf(pool: Int): Int = stats(pool).carry
+
+    /** 角色池是否处于大保底（上一金歪了 → 下一金必 UP） */
+    fun charGuaranteed(): Boolean = stats(WarpPlanner.POOL_CHAR).golds.lastOrNull()?.isUp == false
+
+    // ---------------- 全局指标 ----------------
+
+    val totalPulls: Int get() = records.size
+
+    val totalFive: Int get() = records.count { it.rank >= 5 }
+
+    /** 最近一次出金用了多少抽（含金本身；无记录返回 0）。records 为新→旧顺序，从最新往前数到第一金。 */
+    val recentPity: Int
+        get() {
+            var cur = 0
+            for (r in records) {
+                cur++
+                if (r.rank >= 5) return cur
+            }
+            return 0
+        }
+
+    /** 全局平均出金抽数 */
+    val avgPity: Double get() = if (totalFive == 0) 0.0 else totalPulls.toDouble() / totalFive
+
+    val stars3: Int get() = records.count { it.rank <= 3 }
+    val stars4: Int get() = records.count { it.rank == 4 }
+    val stars5: Int get() = totalFive
+
+    fun poolName(pool: Int): String = when (pool) {
+        0 -> "角色池"; 1 -> "光锥池"; 2 -> "常驻池"; else -> "新手池"
+    }
+
+    // ---------------- 明细列表 ----------------
+
     fun visibleItems(
         pool: Int,
         query: String,
         rankFilter: Int,
         timeFilter: Int
     ): List<VisibleItem> {
-        val records = poolRecords(pool)
-        val filtered = records.filter { r ->
-            val name = r.optString("name", "")
-            val rank = r.optInt("rank", 1)
-            val matchSearch = query.isBlank() || name.contains(query, ignoreCase = true)
+        val list = poolRecords(pool)
+        val filtered = list.filter { r ->
+            val matchSearch = query.isBlank() || r.name.contains(query, ignoreCase = true)
             val matchRank = when (rankFilter) {
-                1 -> rank >= 5
-                2 -> rank == 4
+                1 -> r.rank >= 5
+                2 -> r.rank == 4
                 else -> true
             }
-            matchSearch && matchRank && withinTimeRange(r, timeFilter)
+            matchSearch && matchRank && withinTimeRange(r.epochMs, timeFilter)
         }
-
         if (filtered.isEmpty()) return emptyList()
 
-        val pityById = HashMap<String, Int>()
+        // 全池水位索引
+        val pityIndex = HashMap<String, Int>()
         var cur = 0
-        for (r in records) {
-            val rank = r.optInt("rank", 1)
-            val name = r.optString("name", "")
-            if (name.isBlank() || rank !in 3..5) continue
-            cur += 1
-            if (rank >= 5) {
-                pityById[r.optString("id")] = cur
+        for (r in list) {
+            cur++
+            if (r.rank >= 5) {
+                pityIndex[recordKey(r)] = cur
                 cur = 0
             }
         }
 
-        val items = mutableListOf<VisibleItem>()
         val plainFilter = query.isBlank() && rankFilter == 0 && timeFilter == 0
+        val items = ArrayList<VisibleItem>()
         if (cur > 0 && plainFilter) items.add(VisibleItem.Carry(cur))
 
-        val displayList = if (!plainFilter) filtered.reversed()
-        else filtered.filter { it.optInt("rank") >= 5 }.reversed()
-
-        displayList.forEach { item ->
-            if (item.optInt("rank") >= 5) {
-                val pity = pityById[item.optString("id")] ?: 0
-                items.add(VisibleItem.FiveStar(item, pity))
+        val display = if (plainFilter) filtered.filter { it.rank >= 5 }.reversed() else filtered.reversed()
+        display.forEach { r ->
+            if (r.rank >= 5) {
+                items.add(
+                    VisibleItem.FiveStar(
+                        entry = GoldEntry(
+                            name = r.name,
+                            itemId = r.itemId,
+                            pity = pityIndex[recordKey(r)] ?: 0,
+                            epochMs = r.epochMs,
+                            isUp = judge(r, pool),
+                            bannerVersion = bannerVersionOf(r, pool)
+                        ),
+                        pool = pool
+                    )
+                )
             } else {
-                items.add(VisibleItem.FourStar(item))
+                items.add(VisibleItem.FourStar(r.name, r.epochMs, pool))
             }
         }
         return items
     }
 
-    // ---------------- 顶部四指标 ----------------
+    private fun recordKey(r: GachaRecord): String =
+        if (r.itemId.isNotEmpty()) "${r.itemId}#${r.epochMs}" else "${r.name}#${r.epochMs}"
 
-    fun metrics(): GachaMetric {
-        val totalPulls = records.size
-
-        val charFive = fiveStars(0)
-        val notLose = charFive.count { !isStandard(it.optString("name")) }
-        val noLoseRate = if (charFive.isEmpty()) "—"
-        else "${notLose * 100 / charFive.size}%"
-
-        val charPerUp = if (notLose > 0) {
-            val charPulls = poolRecords(0).size
-            fmt1(charPulls.toDouble() / notLose) + "抽"
-        } else "—"
-
-        val lcFive = fiveStars(1)
-        val lcLimited = lcFive.size
-        val lcPerUp = if (lcLimited > 0) {
-            val lcPulls = poolRecords(1).size
-            fmt1(lcPulls.toDouble() / lcLimited) + "抽"
-        } else "—"
-
-        return GachaMetric(noLoseRate, totalPulls.toString(), charPerUp, lcPerUp)
-    }
-
-    // ---------------- 保底详情 ----------------
-
-    fun pityDetail(pool: Int): String {
-        val records = poolRecords(pool)
-        if (records.isEmpty()) return "${poolName(pool)}暂无抽卡记录"
-
-        val cap = if (pool == 1) 80 else 90
-        val fiveList = mutableListOf<Pair<JSONObject, Int>>()
-        var cur = 0
-        for (r in records) {
-            if (r.optString("name").isBlank()) continue
-            cur += 1
-            if (r.optInt("rank") >= 5) {
-                fiveList.add(r to cur)
-                cur = 0
-            }
+    private fun withinTimeRange(epochMs: Long, timeFilter: Int): Boolean {
+        if (timeFilter == 0) return true
+        if (epochMs <= 0L) return true
+        val days = when (timeFilter) {
+            1 -> 7L
+            2 -> 30L
+            else -> 90L
         }
-        val carry = cur
-        val left = (cap - carry).coerceAtLeast(0)
-        val avg = if (fiveList.isEmpty()) 0.0 else fiveList.sumOf { it.second }.toDouble() / fiveList.size
-        val best = fiveList.minOfOrNull { it.second }
-        val worst = fiveList.maxOfOrNull { it.second }
-
-        return buildString {
-            appendLine("${poolName(pool)}：已垫 $carry 抽 · 距五星还差 $left 抽（$cap 抽保底）")
-            when (pool) {
-                0 -> {
-                    appendLine(charBannerState())
-                    val lose = fiveStars(0).count { isStandard(it.optString("name")) }
-                    if (fiveList.isNotEmpty()) {
-                        appendLine("角色池出金 ${fiveList.size} 次 · 歪 $lose 次 · 未歪 ${fiveList.size - lose} 次")
-                    }
-                }
-                1 -> {
-                    val last = fiveStars(1).lastOrNull()
-                    appendLine(
-                        if (last == null) "光锥池暂无出金记录"
-                        else "上次出金：${last.optString("name")}（75% 为 UP 光锥，歪了则下次必出 UP）"
-                    )
-                }
-                else -> appendLine("常驻池无 UP 机制，仅按 90 抽五星保底计算")
-            }
-            if (fiveList.isNotEmpty()) {
-                appendLine("平均 %.1f 抽/金 · 最欧 %d 抽 · 最非 %d 抽".format(Locale.CHINA, avg, best ?: 0, worst ?: 0))
-                appendLine("最近出金：")
-                fiveList.takeLast(5).reversed().forEach { (r, p) ->
-                    val tag = if (pool == 0) {
-                        if (isStandard(r.optString("name"))) " · 歪" else " · 未歪"
-                    } else ""
-                    appendLine("  ${r.optString("name")} · 第 $p 抽 · ${r.optString("time").take(10)}$tag")
-                }
-            } else {
-                append("暂无出金记录，继续积累保底水位吧")
-            }
-        }.trimEnd()
-    }
-
-    // ---------------- 累计统计 ----------------
-
-    fun summary(jade: Int, pass: Int, stdPass: Int): String {
-        val totalPulls = records.size
-        val totalFive = records.count { it.optInt("rank") >= 5 }
-        val starJade = totalPulls * 160L
-        val charFive = fiveStars(0)
-        val charLose = charFive.count { isStandard(it.optString("name")) }
-        val charWin = charFive.size - charLose
-        val lcLimited = fiveStars(1).size
-        val limitedFive = charWin + lcLimited
-        val standardFive = fiveStars(2).size + charLose
-
-        val charCarry = carryOf(0)
-        val lcCarry = carryOf(1)
-        val charLeft = (90 - charCarry).coerceAtLeast(0)
-        val lcLeft = (80 - lcCarry).coerceAtLeast(0)
-        val loseRate = if (charFive.isEmpty()) "—" else "${charLose * 100 / charFive.size}%"
-        val fiveRate = if (totalPulls > 0) totalFive * 100.0 / totalPulls else 0.0
-        val avgFivePity = if (totalFive > 0) totalPulls.toDouble() / totalFive else 0.0
-
-        val ouLabel = when {
-            totalFive == 0 -> "—"
-            avgFivePity <= 55 -> "欧皇"
-            avgFivePity <= 65 -> "小欧"
-            avgFivePity <= 75 -> "亚洲"
-            avgFivePity <= 85 -> "非酋"
-            else -> "酋长"
-        }
-
-        fun poolLine(name: String, pool: Int): String {
-            val pulls = poolRecords(pool).size
-            val five = fiveStars(pool).size
-            val rate = if (pulls > 0) five * 100.0 / pulls else 0.0
-            return "  $name：$pulls 抽 · $five 金 · 出率 %.1f%%".format(Locale.CHINA, rate)
-        }
-
-        val upPulls = jade / 160 + pass
-        val guaranteed = charGuaranteed()
-        val charCap = 90
-        val worstNeed = if (guaranteed) charLeft else charLeft + charCap
-        val planConclusion = when {
-            upPulls >= worstNeed -> "已足够拿下目标 UP（含最坏情况）"
-            guaranteed -> "距稳拿 UP 还差 ${worstNeed - upPulls} 抽（下次出金即 UP）"
-            upPulls >= charLeft ->
-                "够搏小保底（出金即有 50% 拿下）；若歪，还需 ${worstNeed - upPulls} 抽才稳"
-            else -> "距下一金还差 ${charLeft - upPulls} 抽，距最坏大保底还差 ${worstNeed - upPulls} 抽"
-        }
-
-        return buildString {
-            appendLine("┌─ 累计统计")
-            appendLine("  五星获取：$totalFive  位（限定 $limitedFive · 常驻 $standardFive）")
-            appendLine("  五星出率：%.1f%%  平均 %.1f 抽/金  欧非：%s".format(Locale.CHINA, fiveRate, avgFivePity, ouLabel))
-            appendLine("  历史星琼估算：$starJade（按 160/抽）")
-            appendLine("├─ 卡池统计")
-            appendLine(poolLine("角色池", 0))
-            appendLine(poolLine("光锥池", 1))
-            appendLine(poolLine("常驻池", 2))
-            appendLine("├─ 保底水位")
-            appendLine("  角色池：已垫 $charCarry 抽，距五星还差 $charLeft 抽（90 保底）")
-            appendLine("  光锥池：已垫 $lcCarry 抽，距五星还差 $lcLeft 抽（80 保底）")
-            appendLine("  角色保底：${charBannerState()}")
-            appendLine("├─ 角色池歪率")
-            appendLine("  UP $charWin · 歪 $charLose · 歪率 $loseRate")
-            appendLine("├─ 攒抽规划")
-            appendLine("  持有：星琼 $jade · 专票 $pass · 通票 $stdPass → UP 可用 $upPulls 抽（通票仅常驻池）")
-            appendLine("  保底：${if (guaranteed) "大保底 · 下次五星必出 UP" else "小保底 · 50% 概率出 UP"}")
-            appendLine("  拿下目标 UP：约 1~$worstNeed 抽${if (guaranteed) "（下次出金即 UP）" else "（小保底最省，歪一次后大保底）"}")
-            append("  $planConclusion")
-        }.trimEnd()
-    }
-
-    fun poolName(pool: Int): String = when (pool) {
-        0 -> "角色池"; 1 -> "光锥池"; 2 -> "常驻池"; else -> "联动池"
+        return epochMs >= System.currentTimeMillis() - days * 24L * 60L * 60L * 1000L
     }
 
     companion object {
@@ -293,22 +353,16 @@ internal class GachaStats(val records: List<JSONObject>) {
             else -> setOf(2)
         }
 
-        private fun fmt1(v: Double): String =
+        fun fmt1(v: Double): String =
             java.math.BigDecimal.valueOf(v).setScale(1, java.math.RoundingMode.HALF_EVEN).toPlainString()
+
+        fun fmtPct(v: Double): String = String.format(Locale.CHINA, "%.1f%%", v * 100)
     }
 }
-
-/** 顶部四指标。 */
-internal data class GachaMetric(
-    val noLoseRate: String,
-    val totalPulls: String,
-    val charPerUp: String,
-    val lcPerUp: String
-)
 
 /** 列表展示条目。 */
 internal sealed interface VisibleItem {
     data class Carry(val carry: Int) : VisibleItem
-    data class FiveStar(val item: JSONObject, val pity: Int) : VisibleItem
-    data class FourStar(val item: JSONObject) : VisibleItem
+    data class FiveStar(val entry: GoldEntry, val pool: Int) : VisibleItem
+    data class FourStar(val name: String, val epochMs: Long, val pool: Int) : VisibleItem
 }

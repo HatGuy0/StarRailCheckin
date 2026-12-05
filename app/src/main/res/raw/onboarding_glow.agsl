@@ -1,0 +1,34 @@
+// 引导页辉光背景（AGSL，API 33+）。
+//
+// 参数比例参考 HyperCeiler 首启引导的 RuntimeShader 辉光：
+// 三团高斯色斑 + 时间相位错开 + 三段色（暖红 / 冷蓝 / 紫蓝）。
+// 颜色与强度按本工程口径整体压低（intensity 由 Kotlin 侧按明暗主题传入），
+// 只保留「缓慢流动」的观感，不复制其着色器源码。
+
+uniform float2 resolution;
+uniform float time;
+uniform float intensity;
+
+float3 blob(float2 uv, float2 center, float radius, float3 color) {
+    float2 d = uv - center;
+    float dist2 = dot(d, d);
+    return color * exp(-dist2 / (2.0 * radius * radius));
+}
+
+half4 main(float2 coord) {
+    // 以屏幕高度归一化，纵向 0..1，横向按宽高比自然落在 0..0.5 左右。
+    float2 uv = coord / max(resolution.y, 1.0);
+
+    float t = time;
+    float3 acc = float3(0.0);
+
+    float2 c1 = float2(0.07 + 0.03 * sin(t * 0.75), 0.24 + 0.05 * cos(t * 0.53));
+    float2 c2 = float2(0.38 + 0.04 * sin(t * 0.41 + 1.7), 0.62 + 0.06 * cos(t * 0.61 + 2.3));
+    float2 c3 = float2(0.20 + 0.05 * sin(t * 0.33 + 4.1), 0.94 + 0.04 * cos(t * 0.47 + 0.6));
+
+    acc += blob(uv, c1, 0.28, float3(0.961, 0.157, 0.157));
+    acc += blob(uv, c2, 0.26, float3(0.604, 0.659, 0.961));
+    acc += blob(uv, c3, 0.24, float3(0.302, 0.290, 0.843));
+
+    return half4(acc * intensity, 1.0);
+}

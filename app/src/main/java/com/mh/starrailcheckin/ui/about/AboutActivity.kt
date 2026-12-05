@@ -63,6 +63,10 @@ import com.mh.starrailcheckin.ui.theme.AppSymbols
 import com.mh.starrailcheckin.ui.theme.LocalAppDarkTheme
 import com.mh.starrailcheckin.ui.glass.GlassActivityShell
 import com.mh.starrailcheckin.ui.theme.StarRailCheckinTheme
+import com.mh.starrailcheckin.ui.components.UpdateReleaseDialog
+import com.mh.starrailcheckin.ui.glass.GlassDialog
+import com.mh.starrailcheckin.ui.glass.GlassDialogButtonRow
+import com.mh.starrailcheckin.ui.glass.GlassDialogPillButton
 import com.mh.starrailcheckin.ui.glass.GlassTopBarHost
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -310,6 +314,53 @@ internal fun AboutScreen(onBack: () -> Unit, onNavigate: (AppRoute) -> Unit) {
                 AboutItem("检查更新", "检查新版本") { showUpdate = true }
             }
             }
+            }
+        }
+
+        // 检查更新结果弹窗：发现新版本 / 已是最新 / 检查中 / 检查失败。
+        val state = updateState
+        if (showUpdate) {
+            if (state is UpdateUiState.HasUpdate) {
+                UpdateReleaseDialog(
+                    title = "发现新版本",
+                    release = state.release,
+                    onDismiss = { showUpdate = false }
+                )
+            } else {
+                GlassDialog(
+                    show = true,
+                    title = "检查更新",
+                    onDismissRequest = { showUpdate = false },
+                    content = {
+                        Text(
+                            text = when (state) {
+                                UpdateUiState.Checking -> "正在检查新版本…"
+                                is UpdateUiState.UpToDate -> "当前已是最新版本（${state.versionName}）"
+                                is UpdateUiState.Failed -> state.message
+                                is UpdateUiState.HasUpdate -> ""
+                            },
+                            style = MiuixTheme.textStyles.body2,
+                            color = MiuixTheme.colorScheme.onSurfaceSecondary,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        when {
+                            state is UpdateUiState.Checking -> Unit
+                            state is UpdateUiState.Failed ->
+                                GlassDialogButtonRow(
+                                    confirmText = "重试",
+                                    onConfirm = { retryTick++ },
+                                    onDismiss = { showUpdate = false },
+                                    dismissText = "关闭"
+                                )
+                            else ->
+                                GlassDialogPillButton(
+                                    text = "知道了",
+                                    primary = true,
+                                    onClick = { showUpdate = false }
+                                )
+                        }
+                    }
+                )
             }
         }
     }

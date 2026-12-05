@@ -23,8 +23,15 @@ class UpdateCheckerParseTest {
     }
 
     @Test
-    fun `正文缺 versionCode 兜底取 tag 首个数字`() {
-        assertEquals(2, UpdateChecker.parseVersionCode("", "2.22"))
+    fun `正文缺 versionCode 且 tag 是版本名时返回 null`() {
+        // "2.22" 的首个数字是主版本号，不能当 versionCode，否则会静默漏更新
+        assertNull(UpdateChecker.parseVersionCode("", "2.22"))
+    }
+
+    @Test
+    fun `正文缺 versionCode 兜底取纯数字 tag`() {
+        assertEquals(95, UpdateChecker.parseVersionCode("", "95"))
+        assertEquals(95, UpdateChecker.parseVersionCode("", "v95"))
     }
 
     @Test

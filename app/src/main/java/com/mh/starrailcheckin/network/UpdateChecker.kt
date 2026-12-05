@@ -58,7 +58,7 @@ object UpdateChecker {
             }
             val body = resp.body?.string().orEmpty()
             val release = parse(JSONObject(body))
-                ?: return@runCatching UpdateCheckResult.Failed("无法解析版本信息")
+                ?: return@runCatching UpdateCheckResult.Failed("无法解析版本信息（公告缺少 versionCode）")
             if (release.versionCode > localVersionCode) {
                 UpdateCheckResult.HasUpdate(release)
             } else {
@@ -99,12 +99,14 @@ object UpdateChecker {
         )
     }
 
-    /** 优先正文 `versionCode: 67`（兼容无冒号空格分隔与中文冒号），兜底 tag 中第一个数字。 */
+    /** 优先正文 `versionCode: 67`（兼容无冒号空格分隔与中文冒号），兜底仅接受纯数字 tag。 */
     internal fun parseVersionCode(notes: String, tag: String): Int? {
         Regex("versionCode\\s*[:：]?\\s*(\\d+)").find(notes)?.let {
             return it.groupValues[1].toIntOrNull()
         }
-        Regex("(\\d+)").find(tag)?.let { return it.groupValues[1].toIntOrNull() }
+        // tag 形如 "2.31" 时第一个数字是主版本号，不能当 versionCode 用，
+        // 否则会被误判为「已是最新」而静默漏更新；只认 "95" / "v95" 这种纯数字 tag。
+        Regex("^\\s*v?(\\d+)\\s*$").find(tag)?.let { return it.groupValues[1].toIntOrNull() }
         return null
     }
 
